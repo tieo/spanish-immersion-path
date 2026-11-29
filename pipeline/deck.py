@@ -86,6 +86,7 @@ def main():
     # A verb's four fixed forms (forms.py) follow its part of speech on the back.
     verb_forms = load(BUILD / "forms.json", {})
     senses = load(BUILD / "senses.json", {})
+    sense_main = load(BUILD / "sense_main.json", {})
     ipa = json.load(open(BUILD / "ipa.json", encoding="utf-8"))
     audio = json.load(open(BUILD / "audio.json", encoding="utf-8"))
     # Every video ever listed: notes keep linking videos the order has since dropped.
@@ -129,8 +130,14 @@ def main():
         # An expression's further examples where its words do not form it are left out
         # (sense.py judged them in this order).
         fits = senses.get(key)
+        swap = sense_main.get(key)
         if fits and len(fits) == len(further_examples) + 1:
-            further_examples = [m for m, ok in zip(further_examples, fits[1:]) if ok]
+            # A main example that does not use the expression gives way to the first that does.
+            main = further_examples[swap["index"]] if swap else None
+            further_examples = [m for i, (m, ok) in enumerate(zip(further_examples, fits[1:]))
+                                if ok and not (swap and i == swap["index"])]
+        else:
+            swap = None
         more = "".join(
             f"<div>{m['example_es']}<br>"
             f"{video_link(m['video'], m['start'], m['watch_position'], titles[m['video']])}</div>"
@@ -142,7 +149,10 @@ def main():
         example, example_en, start = entry["example_es"], tr.get("example_en", ""), entry["start"]
         source, source_pos = video, pos
         sentence = sentences.get(key)
-        if sentence and sentence["example_es"] == entry["example_es"]:
+        if swap:
+            example, example_en, start = main["example_es"], swap["example_en"], main["start"]
+            source, source_pos = main["video"], main["watch_position"]
+        elif sentence and sentence["example_es"] == entry["example_es"]:
             example, example_en, start = sentence["sentence_es"], sentence["sentence_en"], sentence["start"]
             # A sentence taken from another video where the card's own one was no speech.
             source = sentence.get("video", video)
