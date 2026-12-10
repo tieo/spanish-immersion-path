@@ -55,7 +55,8 @@ async def page_report(request):
     if not isinstance(body, dict) or not body.get("message"):
         return JSONResponse({"error": "a report needs a message"}, status_code=400)
     text = {k: str(body.get(k, ""))[:MAX_TEXT] for k in ("kind", "message", "stack", "url")}
-    log.error("page: %s: %s at %s", text["kind"], text["message"], text["url"])
+    # info, since the SDK sends every error-level log line as an event of its own.
+    log.info("page: %s: %s at %s", text["kind"], text["message"], text["url"])
     with sentry_sdk.new_scope() as scope:
         scope.set_tag("side", "page")
         scope.set_tag("kind", text["kind"] or "error")
