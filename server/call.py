@@ -5,6 +5,7 @@ collection stay with the main app. No microphone audio is written to the databas
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, HTMLResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
@@ -208,7 +209,7 @@ async def talk(ws):
         if lang not in coach.LANGUAGES:
             await ws.close(1008)
             return
-        await ws.send_json({"history": db.history(lang)})
+        await ws.send_json({"history": db.history(lang), "revision": REVISION})
         while True:
             msg = await ws.receive_json()
             if "focus" in msg and type(msg.get("enabled")) is bool:
@@ -234,14 +235,35 @@ async def talk(ws):
         db.db.close()
 
 
+STATIC = Path(__file__).parent / "static"
+ASSETS = ("talk.js", "mouth.js", "talk.css", "capture.js")
+REVISION = hashlib.sha256(b"\0".join((STATIC / name).read_bytes() for name in ASSETS)).hexdigest()[:16]
+
+
+def preview(request):
+    html = (STATIC / "index.html").read_text()
+    for name in ASSETS:
+        html = html.replace(f'"/static/{name}"', f'"/static/{name}?v={REVISION}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
 def asset(filename):
     def serve(request):
-        return FileResponse(Path(__file__).parent / "static" / filename)
+        if filename == "talk.js" and "module" in request.query_params:
+            # Import the whole call client from a single release. A second deploy
+            # during the update must never pair different renderers and controls.
+            if request.query_params["module"] != REVISION:
+                return Response(status_code=409)
+            code = "\n".join((STATIC / name).read_text() for name in ("mouth.js", "talk.js"))
+            css = json.dumps((STATIC / "talk.css").read_text())
+            return Response(code + f"\nexport {{talkCard}}; export const css={css};",
+                            media_type="text/javascript", headers={"Cache-Control": "no-store"})
+        return FileResponse(STATIC / filename, headers={"Cache-Control": "no-cache"})
     return serve
 
 
 app = Starlette(routes=[
     WebSocketRoute("/api/voice/{language}", talk),
-    Route("/talk-test/", asset("index.html")),
-    *(Route("/static/" + name, asset(name)) for name in ("talk.js", "capture.js", "talk.css", "mouth.js")),
+    Route("/talk-test/", preview),
+    *(Route("/static/" + name, asset(name)) for name in ASSETS),
 ])

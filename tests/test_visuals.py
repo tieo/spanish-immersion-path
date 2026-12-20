@@ -44,3 +44,17 @@ class VisualTest(unittest.IsolatedAsyncioTestCase):
         with patch("server.visuals.time.monotonic", return_value=display.turn[2]+16):
             self.assertFalse(await send(callId="three"))
         ws.send_json.assert_awaited_once()
+
+    def test_preview_and_upgrade_share_one_release(self):
+        from types import SimpleNamespace
+        from server.call import asset, preview, REVISION
+        page = preview(None)
+        self.assertIn("no-store", page.headers["cache-control"])
+        for name in ("talk.js", "mouth.js", "talk.css"):
+            self.assertIn(f"/static/{name}?v={REVISION}", page.body.decode())
+        serve = asset("talk.js")
+        self.assertEqual(serve(SimpleNamespace(query_params={"module": "stale"})).status_code, 409)
+        module = serve(SimpleNamespace(query_params={"module": REVISION}))
+        self.assertEqual(module.status_code, 200)
+        for part in ("function mouthDiagram", "export {talkCard}", "export const css"):
+            self.assertIn(part, module.body.decode())

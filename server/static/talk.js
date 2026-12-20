@@ -1,7 +1,10 @@
 // Each call owns its stream, audio graph and signalling socket. Late replies
 // from a previous call must never restart playback or take the microphone.
-function talkCard(root, fallback) {
-  let language = "en-US", history = null, socket, call, scene = "ready", disposed = false;
+function talkCard(root, fallback, resume) {
+  const script=globalThis.document?.querySelector('script[src^="/static/talk.js"]');
+  const revision=resume?.revision || (script && new URL(script.src).searchParams.get("v"));
+  let replacement;
+  let language = resume?.language || "en-US", history = null, socket, call, scene = "ready", disposed = false;
   const btn = (key, label, cls = "") => `<button data-action="${key}" class="${cls}">${label}</button>`;
   const pair = item => `<div class="dbpair"><div>You said<strong>${esc(item.heard)}</strong></div>
     <div>Coach<strong>${esc(item.target)}</strong></div></div>`;
@@ -56,6 +59,7 @@ function talkCard(root, fallback) {
 
   function releaseSocket() {
     if (!socket) return;
+    socket.hello?.(null);
     socket.onclose = socket.onmessage = null;
     socket.close();
     socket = null;
@@ -75,6 +79,7 @@ function talkCard(root, fallback) {
     c.ctx?.close();
   }
   function dispose() {
+    replacement?.();
     disposed = true;
     stop();
     root.onclick = root.onchange = null;
@@ -91,12 +96,14 @@ function talkCard(root, fallback) {
     // The server sends one initial history snapshot and one per focus update.
     // Only a call needs signalling after all replies have arrived.
     ws.pendingHistory = 1;
+    ws.version = new Promise(resolve=>{ws.hello=resolve});
     ws.onclose = e=>{if(socket===ws) fail("Voice socket "+e.code,e.code===1013?"busy":"offline")};
     ws.onmessage = async e=>{
       if (socket !== ws) return;
       try {
         const msg=JSON.parse(e.data), c=call;
         if (msg.history) {
+          ws.hello(msg.revision);
           history=msg.history;
           if (!c && --ws.pendingHistory === 0) {
             releaseSocket();
@@ -162,13 +169,33 @@ function talkCard(root, fallback) {
     scene="connecting"; draw(); timer(c,35000);
     try {
       const ws=socket||open();
+      // An idle tab can outlive several deployments. Check the same socket
+      // that will carry the SDP before acquiring a microphone or starting audio.
+      const current=await ws.version;
+      if(call!==c || socket!==ws)return;
+      if(current && (current!==revision || typeof mouthDiagram!=="function")) {
+        if(!/^[a-f0-9]{16}$/.test(current) || resume?.upgrading)throw Error("Invalid Talk revision");
+        const updated=await import("/static/talk.js?module="+current);
+        if(call!==c || socket!==ws)return;
+        const style=document.createElement("style");
+        style.dataset.talkStyle=current;
+        style.textContent=updated.css;
+        document.head.append(style);
+        document.querySelectorAll('link[href^="/static/talk.css"],style[data-talk-style]').forEach(el=>{
+          if(el!==style)el.remove();
+        });
+        dispose();
+        replacement=updated.talkCard(root,fallback,{language,practice,revision:current,upgrading:true});
+        return;
+      }
+      if(resume)resume.upgrading=false;
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
       if (call!==c) {stream.getTracks().forEach(t=>t.stop());return;}
       c.stream=stream;
       stream.getAudioTracks()[0].onended=()=>{if(call===c)fail("Microphone ended","denied")};
       const ctx=c.ctx=new AudioContext({sampleRate:16000});
       await ctx.resume();
-      await ctx.audioWorklet.addModule("/static/capture.js");
+      await ctx.audioWorklet.addModule("/static/capture.js"+(current?"?v="+current:""));
       if (call!==c) return;
       const mic=ctx.createMediaStreamSource(stream), tap=new AudioWorkletNode(ctx,"capture");
       mic.connect(tap).connect(ctx.destination);
@@ -251,5 +278,6 @@ function talkCard(root, fallback) {
   };
   window.addEventListener("pagehide",dispose);
   draw();open();
+  if(resume)start(resume.practice);
   return dispose;
 }
