@@ -18,6 +18,7 @@ function talkCard(root, fallback) {
       speaking:"Coach speaking", listening:"Listening", retry:"Listening again", offline:"Call disconnected",
       denied:"Microphone unavailable", history:"Sound history", busy:"Call already active"})[scene];
     const focus = (history||[]).filter(h => h.focus).map(h => h.phrase);
+    const expanded=c?.diagram && root.querySelector(".dbstage details")?.open;
     root.innerHTML = `<section id="duet"><div class="dbrow dbtop">
       <select aria-label="Practice language" ${c ? "disabled" : ""}>
         <option value="en-US">General American English</option><option value="es" ${language==="es"?"selected":""}>Spanish</option>
@@ -31,7 +32,7 @@ function talkCard(root, fallback) {
         ${btn("now-"+h.id,"Practise now","dbgo")}</div>`).join("") || "No corrections yet" :
         `<div class="dbline" dir="auto">${esc(item?.phrase || c?.caption || (ready ?
           (language==="es"?"¿Qué tal tu día?":"How’s your day going?"):""))}</div>
-        ${item ? pair(item)+esc(item.cue) : ready && focus.length ? "Next focus · "+esc(focus.join(", ")) : ""}`}
+        ${item ? `<div class="dbfeedback">${pair(item)}${esc(item.cue)}</div>` : ready && focus.length ? "Next focus · "+esc(focus.join(", ")) : ""}`}
       ${c?.unavailable ? '<span role="status">Pronunciation check unavailable</span>' : ""}
       </div>
       ${past ? "" : `<div class="dbrow dbcontrols">${c ?
@@ -39,6 +40,16 @@ function talkCard(root, fallback) {
         :btn("start",ready?"Start call":"Reconnect","dbgo")}</div>`}
       ${!c && !past && language==="es" ? '<details><summary>Use another assistant</summary>'+fallback+'</details>':""}
       </section>`;
+    if (c?.diagram) {
+      const line=root.querySelector(".dbline"), details=document.createElement("details");
+      const summary=document.createElement("summary");
+      summary.textContent="Transcript";
+      details.open=!!expanded;
+      line.before(c.diagram.root,details);
+      details.append(summary,line);
+      if(item)details.append(root.querySelector(".dbfeedback"));
+      line.textContent=c.caption||"";
+    }
     root.querySelectorAll("[data-voice]").forEach(b=>b.onclick=()=>{dispose();startTalk(b.dataset.voice)});
     if (c && !c.connected) root.querySelectorAll('[data-action="mute"],[data-action="speed"]').forEach(b=>b.disabled=true);
   }
@@ -54,6 +65,7 @@ function talkCard(root, fallback) {
     call = null;
     releaseSocket();
     if (!c) return;
+    c.diagram?.stop();
     clearTimeout(c.watch);
     cancelAnimationFrame(c.frame);
     c.stream?.getTracks().forEach(t=>t.stop());
@@ -94,6 +106,14 @@ function talkCard(root, fallback) {
         }
         if (msg.answer && c) await c.pc.setRemoteDescription({type:"answer",sdp:msg.answer});
         if (socket !== ws) return;
+        if (msg.visual && c && c.turn===msg.turn && !c.muted) {
+          try {
+            const next=mouthDiagram(msg.visual,language,()=>c.slow);
+            c.diagram?.stop();
+            c.diagram=next;
+            if (c.spoken) next.start();
+          } catch { report("voice","Pronunciation diagram unavailable"); }
+        }
         if (msg.correction && c && msg.turn===c.turn && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
         if (msg.turn===c?.turn && msg.checked && c) c.unavailable=false;
         if (msg.unavailable && c && msg.turn===c.turn) c.unavailable=true;
@@ -106,15 +126,19 @@ function talkCard(root, fallback) {
     if (call!==c) return;
     if ((msg.type==="input_transcript.added" || (msg.type==="turn.created" && msg.turn?.role==="user")) && !c.muted) {
       if (!c.talking) {
+        c.diagram?.stop(); c.diagram=null;
+        c.spoken=false;
         c.turn++;
         socket.send("onset");
         c.audio.muted=false;
         c.talking=true; c.caption=""; c.correction=null; scene="listening"; draw();
       }
     } else if (msg.type==="output_transcript.added") {
+      c.spoken=true;
+      c.diagram?.start();
       if (scene!=="speaking") {scene="speaking";c.caption="";draw();}
       c.caption=(c.caption+msg.item.text).slice(-300);
-      if (!c.correction) root.querySelector(".dbline").textContent=c.caption;
+      if (!c.correction || c.diagram) root.querySelector(".dbline").textContent=c.caption;
     } else if (msg.type==="turn.done") {
       if (msg.turn.role==="user") {
         if (!c.talking || c.muted) return;
@@ -219,10 +243,10 @@ function talkCard(root, fallback) {
     if(key==="mute" && c){
       c.muted=!c.muted; c.blocks=[]; c.overflow=false; c.talking=false;
       c.stream.getAudioTracks()[0].enabled=!c.muted;
-      if(c.muted)socket.send("mute");
+      if(c.muted){c.diagram?.stop();c.diagram=null;socket.send("mute")}
     }
     if(key==="speed" && c){c.slow=!c.slow; socket.send(c.slow?"slow":"normal")}
-    if(key==="retry" && c){socket.send("retry");c.audio.muted=true;c.correction=null;c.caption="";scene="retry"}
+    if(key==="retry" && c){c.diagram?.stop();c.diagram=null;socket.send("retry");c.audio.muted=true;c.correction=null;c.caption="";scene="retry"}
     draw();
   };
   window.addEventListener("pagehide",dispose);

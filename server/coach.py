@@ -2,7 +2,7 @@
 
 The browser negotiates media directly with the voice service. Only a bounded
 mono sample enters the second, ephemeral thread. Neither thread needs a
-workspace, tools, persistent history or an API key.
+workspace, persistent history or an API key.
 """
 
 import asyncio
@@ -14,6 +14,8 @@ import signal
 import tempfile
 import wave
 from contextlib import asynccontextmanager
+
+from . import visuals
 
 MODEL = "gpt-6.3-astra"
 LANGUAGES = {"en-US": "General American English", "es": "Spanish"}
@@ -30,7 +32,10 @@ for longer samples. Never make up a fault. Only describe a deviation from the
 target if you have a verified coaching cue. If they reject reassurance or ask
 what you mean, demonstrate the target immediately instead of explaining limits.
 Use short, natural turns. Follow the speaker's interests and leave room for them.
-No tools, coding work, delegation or external actions. Never infer pronunciation
+When teaching any sound or answering a pronunciation question, delegate once to
+the client to illustrate the word. The client handles diagrams. Continue aloud
+immediately with the concrete exercise. Never mention delegation or repeat the
+request to the client. No coding, external actions or other tools. Never infer pronunciation
 from a transcript. Leave pronunciation judgements to the separate audio coach.
 Model Spanish tap and trill when requested, but never diagnose that contrast.
 When a verified coaching cue arrives, say its two example words distinctly,
@@ -108,7 +113,7 @@ class Client:
             raise ConnectionError("unexpected model reroute")
         if "error" in msg or msg.get("method") in ("error", "thread/realtime/error"):
             raise ConnectionError("subscription request failed")
-        if "method" in msg and "id" in msg:
+        if "method" in msg and "id" in msg and not (msg["method"] == "item/tool/call" and hasattr(self, "voice")):
             raise PermissionError("unexpected tool or approval request")
         return msg
 
@@ -127,23 +132,24 @@ class Client:
         if not account or account["type"] != "chatgpt":
             raise PermissionError("ChatGPT sign-in required")
 
-    async def thread(self, instructions):
+    async def thread(self, instructions, **options):
         r = await self.rpc("thread/start", model=MODEL, ephemeral=True, approvalPolicy="never",
-                           sandbox="read-only", baseInstructions=instructions)
+                           sandbox="read-only", baseInstructions=instructions, **options)
         if r["model"] != MODEL:
             raise ConnectionError("unexpected subscription model")
         return r["thread"]["id"]
 
     async def connect(self, language, focus, sdp):
         await self.setup()
-        self.voice = await self.thread(VOICE)
+        self.voice = await self.thread(visuals.DIRECTOR + "\nLanguage: " + LANGUAGES[language],
+                                       dynamicTools=visuals.TOOLS)
         prompt = VOICE + "\nPractice language: " + LANGUAGES[language]
         if focus:
             prompt += "\nPractise these example sounds naturally: " + json.dumps(focus, ensure_ascii=False)
         await self.send("thread/realtime/start", threadId=self.voice, version="v3",
                         model=MODEL, outputModality="audio", prompt=prompt,
                         initialItems=[{"role": "developer", "text": prompt}],
-                        includeStartupContext=False, clientManagedHandoffs=True,
+                        includeStartupContext=False, clientManagedHandoffs=True, delegationAckFiller=False,
                         transport={"type": "webrtc", "sdp": sdp})
         while True:
             msg = await self.read()

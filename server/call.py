@@ -17,7 +17,7 @@ from starlette.responses import FileResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
-from . import coach, reports
+from . import coach, reports, visuals
 
 if os.environ.get("SIP_ENVIRONMENT"):
     reports.init()
@@ -74,12 +74,14 @@ class Sounds:
                 raise ValueError("unknown exercise")
 
 
-async def monitor(client, db, language):
+async def monitor(client, db, language, display=None, number=None):
     # Both speakers can be mid-turn during an interruption. Persist each piece
     # before the next await, so even abrupt hangups leave a readable partial.
     pending = {}
     while True:
         event = await client.read()
+        if display:
+            await display.event(event, number())
         method = event.get("method")
         if method == "thread/realtime/closed":
             return
@@ -153,7 +155,8 @@ async def converse(ws, sounds, language, offer):
                                  + json.dumps(result, ensure_ascii=False))
 
         async with asyncio.TaskGroup() as group:
-            reader = group.create_task(monitor(client, sounds.db, language))
+            display = visuals.Display(client, ws)
+            reader = group.create_task(monitor(client, sounds.db, language, display, lambda: last))
             pending = None
             while True:
                 incoming = group.create_task(ws.receive())
@@ -177,6 +180,7 @@ async def converse(ws, sounds, language, offer):
                     await client.cue("Repeat your last phrase slowly, then keep speaking slowly."
                                      if message["text"] == "slow" else "Resume normal speaking speed.")
                 elif message["text"] in ("mute", "onset", "retry"):
+                    display.interrupt()
                     if message["text"] == "onset":
                         last += 1
                         sounds.check_status(client.voice, last, "no audio received")
@@ -239,5 +243,5 @@ def asset(filename):
 app = Starlette(routes=[
     WebSocketRoute("/api/voice/{language}", talk),
     Route("/talk-test/", asset("index.html")),
-    *(Route("/static/" + name, asset(name)) for name in ("talk.js", "capture.js", "talk.css")),
+    *(Route("/static/" + name, asset(name)) for name in ("talk.js", "capture.js", "talk.css", "mouth.js")),
 ])

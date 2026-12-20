@@ -43,3 +43,15 @@ talk:
     audio: no recordings retained
   feedback_request: pick a word from the learner's own turn and model a focused retry
   diagnosis: only attribute a mistake to the learner after acoustic confirmation
+  pronunciation_tools:
+    scope: previews of target sounds during a call, never measurements of the learner
+    default: animated mouth cutaway with tappable IPA, including stress marks
+    alternate: vowel position chart with reference words
+    coach: select view, sequence sounds, set timing, override articulators and hold a pose
+    select_sound: show that target position and interrupt the animation
+    switch_view: retain current demonstration
+    transcript: expand or collapse the spoken explanation
+    slow_down: change animation speed as well as speech
+    speech_or_stop: discard previous animation and pending tool replies
+    missing_or_invalid: continue the voice conversation and transcript
+    other_inputs: native controls and scrolling, no microphone actions
