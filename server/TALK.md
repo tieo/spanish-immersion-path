@@ -73,3 +73,8 @@ worker, then unlink the lease. Expired leases reopen admission automatically.
 The state directory is writable by the worker. The lease coordinates a
 trusted worker and deployer. The deployer must use safe file creation and
 replacement in that directory and avoid following worker-created links.
+
+For a user namespace without a host root mapping, set SIP_ADMISSION_DIR to
+a dedicated read-only bind mount of the root-managed lease directory.
+The worker checks the open directory's mount flags before reading the lease.
+With no override, the lease in SIP_STATE must belong to UID 0.

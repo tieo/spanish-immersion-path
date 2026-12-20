@@ -207,8 +207,13 @@ def lease_fields(pairs):
 
 
 def draining():
-    directory = os.open(os.environ["SIP_STATE"], os.O_RDONLY | os.O_DIRECTORY)
+    mount = os.environ.get("SIP_ADMISSION_DIR")
+    path = mount if mount is not None else os.environ["SIP_STATE"]
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        # Host root may have no UID mapping in the service namespace.
+        if mount is not None and not os.fstatvfs(directory).f_flag & os.ST_RDONLY:
+            raise ValueError("writable admission directory")
         fd = os.open("drain.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     except FileNotFoundError:
         return False
@@ -216,7 +221,7 @@ def draining():
         os.close(directory)
     try:
         meta = os.fstat(fd)
-        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+        if not stat.S_ISREG(meta.st_mode) or (mount is None and meta.st_uid != 0) or meta.st_mode & 0o022:
             raise ValueError("unsafe drain lease")
         data = os.read(fd, 4097)
     finally:

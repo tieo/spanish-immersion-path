@@ -16,6 +16,19 @@ class DrainTest(unittest.IsolatedAsyncioTestCase):
         self.path = Path(tmp.name) / "drain.json"
         self.enterContext(patch.dict(os.environ, SIP_STATE=tmp.name, SIP_RELEASE_REV="a" * 40))
 
+    def test_admission_mount(self):
+        with patch.dict(os.environ, SIP_ADMISSION_DIR=str(self.path.parent)):
+            with self.assertRaises(ValueError):
+                call.draining()
+            with patch.object(os, "fstatvfs", return_value=type("Mount", (), {"f_flag": os.ST_RDONLY})):
+                self.assertFalse(call.draining())
+                self.path.write_text('{"expires_at": 2000}')
+                with patch.object(call.time, "time", return_value=1000):
+                    self.assertTrue(call.draining())
+                self.path.chmod(0o666)
+                with self.assertRaises(ValueError):
+                    call.draining()
+
     async def test_unavailable_state_rejects_before_accept(self):
         for state in ("missing", "bad lease", "symlink", "fifo"):
             with self.subTest(state=state), self.assertLogs("server.call", level="ERROR"):
