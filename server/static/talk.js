@@ -43,10 +43,16 @@ function talkCard(root, fallback) {
     if (c && !c.connected) root.querySelectorAll('[data-action="mute"],[data-action="speed"]').forEach(b=>b.disabled=true);
   }
 
+  function releaseSocket() {
+    if (!socket) return;
+    socket.onclose = socket.onmessage = null;
+    socket.close();
+    socket = null;
+  }
   function stop() {
     const c = call;
     call = null;
-    if (socket) { socket.onclose = socket.onmessage = null; socket.close(); socket = null; }
+    releaseSocket();
     if (!c) return;
     clearTimeout(c.watch);
     cancelAnimationFrame(c.frame);
@@ -70,12 +76,22 @@ function talkCard(root, fallback) {
   }
   function open() {
     const ws = socket = new WebSocket(new URL("/api/voice/"+language, location.href.replace(/^http/,"ws")));
+    // The server sends one initial history snapshot and one per focus update.
+    // Only a call needs signalling after all replies have arrived.
+    ws.pendingHistory = 1;
     ws.onclose = e=>{if(socket===ws) fail("Voice socket "+e.code,e.code===1013?"busy":"offline")};
     ws.onmessage = async e=>{
       if (socket !== ws) return;
       try {
         const msg=JSON.parse(e.data), c=call;
-        if (msg.history) history=msg.history;
+        if (msg.history) {
+          history=msg.history;
+          if (!c && --ws.pendingHistory === 0) {
+            releaseSocket();
+            draw();
+            return;
+          }
+        }
         if (msg.answer && c) await c.pc.setRemoteDescription({type:"answer",sdp:msg.answer});
         if (socket !== ws) return;
         if (msg.correction && c && msg.turn===c.turn && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
@@ -193,7 +209,13 @@ function talkCard(root, fallback) {
     if(key==="end"){stop();scene="ready";open()}
     if(key==="history"){scene="history";if(!socket)open()}
     if(key==="back")scene="ready";
-    if(key==="focus" && socket?.readyState===1)socket.send(JSON.stringify({focus:+id,enabled:!history.find(h=>h.id===+id).focus}));
+    if(key==="focus" && !c) {
+      const ws=socket||open();
+      const update=JSON.stringify({focus:+id,enabled:!history.find(h=>h.id===+id).focus});
+      ws.pendingHistory++;
+      const send=()=>{if(socket===ws)ws.send(update)};
+      if(ws.readyState===1)send();else ws.addEventListener("open",send,{once:true});
+    }
     if(key==="mute" && c){
       c.muted=!c.muted; c.blocks=[]; c.overflow=false; c.talking=false;
       c.stream.getAudioTracks()[0].enabled=!c.muted;
