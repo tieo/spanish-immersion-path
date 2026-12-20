@@ -3,8 +3,11 @@
 import asyncio
 import json
 import logging
+import mmap
+import os
 import re
 import time
+from functools import lru_cache
 
 log = logging.getLogger(__name__)
 
@@ -13,8 +16,8 @@ For a pronunciation request call show_mouth immediately for the target word in t
 practice language. For a vowel chart or vowel comparison use show_vowels.
 Never infer how the learner pronounced it from spelling or make a diagnosis.
 Use only these drawing tools. No workspace, external actions or other tools.
-Use broad IPA with stress and syllable dots. Example: word accent, ipa ˈæk.sɛnt,
-focus æ. Use phonemic English ɹ and Spanish ɾ vs r. For a demonstration use
+Use broad IPA with stress and syllable dots. Use English ɹ and Spanish ɾ vs r.
+For a demonstration use
 the built-in sequence by default. For specific movements use timed frames,
 each starting from its IPA sound with optional independent articulator overrides.
 One frame holds a pose. End after drawing, without a written explanation."""
@@ -83,18 +86,95 @@ def command(name, args):
     return {**args, "ipa": ipa, "view": "mouth" if name == "show_mouth" else "vowels"}
 
 
+# Match only explicit requests. A mention of a word in ordinary conversation
+# is not a request for a lesson. Resolve the target from streamed text.
+REQUEST = re.compile(
+    r"\b(?:pronounce|pronouncing|pronunciation of|way i say|how i say|how (?:do|should) i say|"
+    r"pronuncia|pronuncio|pronunciar|pronunciación de|cómo digo|how do you say|i pronounced)\s+"
+    r"(?:(?:the word|la palabra)\s+)?[“\"‘']?([^\W\d_]+)", re.I)
+FEEDBACK = re.compile(r"\b(pronounc\w*|pronuncia\w*|pronunciación|way i say|how i say)\b", re.I)
+VOWELS = SOUNDS[:SOUNDS.index("p")]
+
+
+def dictionary(path):
+    with open(path, "rb") as source:
+        return mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ)
+
+
+LEXICONS = {lang: dictionary(os.environ[key]) for lang, key in
+            (("en-US", "SIP_IPA_EN"), ("es", "SIP_IPA_ES")) if key in os.environ}
+
+
+@lru_cache(maxsize=1024)
+def reference(language, word):
+    lexicon = LEXICONS.get(language)
+    if lexicon is None:
+        return None
+    key = word.encode() + b"\t"
+    start = 0 if lexicon[:len(key)] == key else lexicon.find(b"\n" + key) + 1
+    if lexicon[start:start+len(key)] != key:
+        return None
+    raw = lexicon[start+len(key):start+len(key)+256].split(b"\n", 1)[0].decode(errors="replace")
+    ipa = raw.split(",", 1)[0].strip(" /\r")
+    focus = next((s for s in ipa.partition("ˈ")[2] or ipa if s in VOWELS), None)
+    if not focus:
+        return None
+    try:
+        return command("show_mouth", dict(word=word, ipa=ipa, focus=focus))
+    except ValueError:
+        # Some dictionary entries use notation outside the renderer's inventory.
+        log.warning("Unsupported IPA dictionary entry in %s", language)
+        return None
+
+
 class Display:
-    def __init__(self, client, ws):
+    def __init__(self, client, ws, language="en-US"):
+        self.language = language
         self.client, self.ws = client, ws
-        self.turn = None
         self.sent = set()
+        self.interrupt()
 
     def interrupt(self):
         self.turn = None
+        self.text = ""
+        self.response = ""
+        self.shown = None
+
+    async def transcript(self, part, final, number):
+        if not number:
+            return
+        if part["role"] == "user":
+            self.text = (part["text"] if final else self.text + part["delta"])[-512:]
+            match = REQUEST.search(self.text)
+        elif part["role"] == "assistant" and not self.shown and FEEDBACK.search(self.text):
+            # For an open pronunciation question the coach models a word first.
+            # Only show it if the learner actually said it.
+            self.response = (part["text"] if final else self.response + part["delta"])[:96]
+            match = re.match(r'^\s*[“"]?([^\W\d_]+)[”"]?[.,:!?]', self.response)
+            if match and match[1].casefold() not in re.findall(r"[^\W\d_]+", self.text.casefold()):
+                return
+        else:
+            return
+        if not match:
+            return
+        word = match[1].casefold()
+        if word == self.shown or len(word) > 48 or word in (
+                "the", "word", "la", "palabra", "this", "that", "it", "my", "a"):
+            return
+        visual = reference(self.language, word)
+        if visual:
+            async with asyncio.timeout(2):
+                await self.ws.send_json({"visual": visual, "turn": number})
+            self.shown = word
 
     async def event(self, event, number):
         method = event.get("method")
         p = event.get("params", {})
+        if method in ("thread/realtime/transcript/delta", "thread/realtime/transcript/done"):
+            try:
+                await self.transcript(p, method.endswith("/done"), number)
+            except TimeoutError:
+                log.error("Reference diagram delivery timed out")
         if method == "turn/started" and p["threadId"] == self.client.voice:
             self.turn = (p["turn"]["id"], number, time.monotonic())
             self.sent.clear()

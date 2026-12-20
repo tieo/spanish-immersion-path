@@ -116,3 +116,38 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         rows = sounds.db.execute("select status,audio_ms,model from pronunciation_checks order by turn")
         self.assertEqual(list(map(tuple,rows)), [
             ("cancelled", 1500, None), ("no confirmed contrast", 1700, coach.MODEL)])
+
+    async def test_delayed_correction_updates_history_without_speaking_again(self):
+        import asyncio
+        from contextlib import asynccontextmanager
+        from unittest.mock import AsyncMock, patch
+        from server.call import converse
+
+        client = AsyncMock(voice="one")
+        client.connect.return_value = "answer"
+        closed = asyncio.Event()
+        client.read.side_effect = closed.wait
+        ws = AsyncMock()
+        ws.receive_text.return_value = "ready"
+        incoming = asyncio.Queue()
+        incoming.put_nowait({"type":"websocket.receive", "text":"onset"})
+        incoming.put_nowait({"type":"websocket.receive", "bytes":bytes(6400)})
+        ws.receive.side_effect = incoming.get
+
+        async def sent(message):
+            if message.get("history"):
+                incoming.put_nowait({"type":"websocket.disconnect"})
+        ws.send_json.side_effect = sent
+
+        @asynccontextmanager
+        async def session():
+            yield client
+
+        result = dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        with patch.object(coach, "session", session), patch.object(coach, "judge", AsyncMock(return_value=result)):
+            await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
+        self.assertEqual(sounds.history("en-US")[0]["phrase"], "accent")
+        self.assertTrue(ws.send_json.await_args.args[0]["checked"])
+        client.cue.assert_not_awaited()

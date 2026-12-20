@@ -58,3 +58,26 @@ class VisualTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(module.status_code, 200)
         for part in ("function mouthDiagram", "export {talkCard}", "export const css"):
             self.assertIn(part, module.body.decode())
+
+    async def test_reference_from_stream_before_turn_ends(self):
+        from server import visuals
+        english = "accent\t/ˈækˌsɛnt/, /əkˈsɛnt/\nimprove\t/ˌɪmˈpɹuv/\n".encode()
+        spanish = "perro\t/pero/\n".encode()
+        visuals.reference.cache_clear()
+        self.addCleanup(visuals.reference.cache_clear)
+        with patch.dict(visuals.LEXICONS, {"en-US": english, "es": spanish}):
+            for language, parts, focus in [
+                ("en-US", ["What do you think about the way I say", " accent"], "æ"),
+                ("en-US", ["My pronunciation of", " the", " word", " improve"], "u"),
+                ("es", ["Cómo se pronuncia", " perro"], "e")]:
+                ws = AsyncMock()
+                display = Display(Mock(), ws, language)
+                for text in parts:
+                    await display.transcript({"role":"user", "delta":text}, False, 1)
+                ws.send_json.assert_awaited_once()
+                self.assertEqual(ws.send_json.await_args.args[0]["visual"]["focus"], focus)
+                await display.transcript({"role":"user", "text":"".join(parts)}, True, 1)
+                display.interrupt()
+                for text in ("An accent is interesting", "How do I pronounce it?", "Pronounce missing"):
+                    await display.transcript({"role":"user","text":text}, True, 2)
+                ws.send_json.assert_awaited_once()

@@ -2,7 +2,7 @@
 
 Serve server.call:app with Uvicorn and websockets on a private Unix socket.
 The authenticated app proxy routes /api/voice/*, /static/talk.js,
-/static/talk.css, /static/capture.js and /talk-test/ to that socket.
+/static/talk.css, /static/mouth.js, /static/capture.js and /talk-test/ to that socket.
 Keep the original Host and forward the scheme. Use one worker to enforce
 one live call per learner. Set SIP_STATE to a private writable directory,
 SIP_ENVIRONMENT to the deployment name, and CODEX_HOME to an existing
@@ -42,3 +42,12 @@ The pronunciation_checks table records audio duration and outcome per turn.
 A completed check records the model acknowledged by the analysis thread.
 This identifies the separate listener. The live WebRTC session returns no
 model identity. A practice suggestion is not evidence of a detected error.
+
+For automatic diagrams, set SIP_IPA_EN and SIP_IPA_ES to local copies of
+the en_US and es_ES tab-separated word lists from
+[ipa-dict](https://github.com/open-dict-data/ipa-dict). The worker looks
+up the word as it arrives in the transcript. The first dictionary reading
+provides a reference pronunciation. An unsupported spelling or symbol
+leaves the conversation running. The coach can request a chart or timed
+demonstration by voice. The independent acoustic check updates history
+without starting a second reply.

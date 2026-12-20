@@ -30,39 +30,30 @@
 /* Pronunciation diagrams */
 
 .bmouth{width:min(100%,356px)}
-#duet .bmouth button{background:none;border:0;border-radius:0;color:#ced4e3;padding:0 2px 6px;font-size:36px;font-weight:470;line-height:1.28;position:relative}
-#duet .bmouth button[aria-pressed=true]{color:var(--mint)}
-#duet .bmouth button:after{content:"";position:absolute;inset:auto 4px 0;height:3px;border-radius:2px;background:#424958}
-#duet .bmouth button[aria-pressed=true]:after{background:currentColor}
-#duet .bmouth button:hover:after{background:currentColor}
-.bmouth .bipa{display:flex;align-items:end;justify-content:center;gap:3px}
+.bmouth .bipa{display:flex;align-items:end;justify-content:center;gap:0}
 .bmouth svg{display:block;width:100%;height:215px;margin-top:8px}
 
 #duet .vowels{width:min(100%,348px);text-align:center;--dim:#aab4c9}
-#duet .vowels button{background:none;border:none;padding:0;line-height:1.15;touch-action:manipulation}
-#duet .vowels button:hover{background:#ffffff0c}
-#duet .vowels button:focus-visible{outline:2px solid white}
 #duet .vowels .plot{position:relative;width:100%;height:201px;margin:6px auto}
 #duet .vowels svg{width:100%;height:100%;display:block}
 #duet .vowels .axis{position:absolute;color:var(--dim);font-size:13px;transform:translateX(-50%);top:0}
-#duet .vowels button.point{white-space:nowrap;width:max-content;background:#19202c;border-radius:20px;position:absolute;transform:translate(-50%,-50%);color:var(--dim);display:flex;align-items:center;gap:5px;height:44px;padding-right:2px;font-size:14px}
+#duet .vowels span.point{white-space:nowrap;width:max-content;background:#19202c;border-radius:20px;position:absolute;transform:translate(-50%,-50%);color:var(--dim);display:flex;align-items:center;gap:5px;height:44px;padding-right:2px;font-size:14px}
 #duet .vowels .point i{display:grid;place-items:center;font-style:normal;width:33px;height:33px;border:1px solid #495269;border-radius:50%;background:#1b2130;font-size:22px;line-height:1;color:#dae2f3}
 #duet .vowels .point.target{color:var(--ink);font-weight:600}
 #duet .vowels .target i{color:inherit;border-color:currentColor}
-#duet .vowels .point[aria-pressed=true] i{background:var(--ink);color:#101920;border-color:var(--ink);outline:4px solid color-mix(in srgb,var(--ink) 16%,transparent)}
+#duet .vowels .point[data-active=true] i{background:var(--ink);color:#101920;border-color:var(--ink);outline:4px solid color-mix(in srgb,var(--ink) 16%,transparent)}
 #duet .vowels output{font-size:16px;line-height:24px;color:var(--dim)}
 
-#duet .bipa{flex-wrap:wrap;line-height:1.15;font-size:clamp(23px,7vw,34px);align-items:baseline;color:#929bad}
-#duet .bipa button{font-size:clamp(23px,7vw,34px);min-width:24px;padding:3px}
+#duet .bipa{flex-wrap:wrap;line-height:1.15;font-size:clamp(23px,9vw,38px);align-items:baseline;color:#929bad}
 #duet .bmouth > .target{font-size:23px;margin:6px auto;overflow-wrap:anywhere}
-#duet .bmouth .views button{font-size:15px;margin:8px;padding:6px 12px}
 #duet .bmouth [hidden]{display:none}
 #duet .bmouth .vowels svg{margin:0}
 #duet .bmouth .vowels{margin:auto}
-#duet .bmouth .vowels button.point:after{display:none}
-#duet .bmouth .vowels button.point{font-size:14px;padding:0 3px 0 0}
-#duet .bmouth .vowels button.point[aria-pressed=true]{color:var(--ink)}
+#duet .bmouth .vowels span.point{font-size:14px;padding:0 3px 0 0}
 #duet .dbstage details{width:100%;max-width:390px}
 #duet .dbstage details .dbline{font-size:17px}
 #duet .dbstage:has(.bmouth) .dbwave{display:none}
 .vowelTarget{position:absolute;transform:translate(-50%,-50%);background:var(--mint);color:#08241b;border-radius:50%;width:32px;line-height:32px;font-size:21px}
+#duet .bipa span{color:var(--text)}
+#duet .bipa span[data-active=true]{color:var(--mint);font-weight:650}
+#duet .vowels .point[data-active=true]{color:var(--ink)}

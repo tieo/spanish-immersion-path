@@ -2,7 +2,7 @@
 function mouthDiagram(plan, language, slow) {
   const root=document.createElement("div");
   root.className="bmouth";
-  root.innerHTML=`<div class="target"></div><div class="bipa" role="group" aria-label="IPA"></div>
+  root.innerHTML=`<div class="target"></div><div class="bipa" aria-label="IPA"></div>
   <div class="cutaway"><svg viewBox="0 0 310 215" role="img" aria-label="Target mouth position">
     <defs>
       <linearGradient id="bface" x1="0" x2="1" y1="0" y2=".3">
@@ -56,7 +56,7 @@ function mouthDiagram(plan, language, slow) {
   </div>
   <output aria-live="polite"></output>
 </div>
-  <div class="views"><button>Mouth</button><button>Vowels</button></div>`;
+  `;
   const $=s=>root.querySelector(s), attr=(s,k,v)=>$(s).setAttribute(k,v);
   $(".target").textContent=plan.word;
   const vowels={};
@@ -90,14 +90,8 @@ function mouthDiagram(plan, language, slow) {
   const sounds=[...plan.ipa].filter(s=>/\p{L}/u.test(s)&&!"ˈˌːˑʰʷʲ˞ˠ".includes(s));
   const keys=[], points=[];
   let raf, disposed=false, current=pose(plan.focus);
-  const views=[...root.querySelectorAll(".views button")];
-  function view(i){
-    $(".cutaway").hidden=i!==0;
-    $(".vowels").hidden=i!==1;
-    views.forEach((b,j)=>b.setAttribute("aria-pressed",j===i));
-  }
-  views.forEach((b,i)=>b.onclick=()=>view(i));
-  view(+(plan.view==="vowels"));
+  $(".cutaway").hidden=plan.view!=="mouth";
+  $(".vowels").hidden=plan.view!=="vowels";
 
   function draw(p,sound) {
     const jaw=29*(p.jaw-1), gap=32+jaw;
@@ -128,8 +122,8 @@ function mouthDiagram(plan, language, slow) {
       `M163 170Q174 89 128 ${(y+roof)/2} Q94 ${p.lateral>.5?114:86} 59 ${104+jaw/2}H25`);
   }
   function mark(sound,index){
-    keys.forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
-    points.forEach(b=>b.setAttribute("aria-pressed",b.dataset.v===sound));
+    keys.forEach((b,i)=>b.setAttribute("data-active",i===index));
+    points.forEach(b=>b.setAttribute("data-active",b.dataset.v===sound));
     const v=vowels[sound], point=points.find(b=>b.dataset.v===sound);
     $("output").textContent=v?"/"+sound+"/"+(point?" · "+point.dataset.word:"")+
       " · "+(v.height>.8?"High":v.height<.26?"Low":"Mid")+", "+(v.front===1?"front":v.front===0?"back":"central"):"";
@@ -174,9 +168,8 @@ function mouthDiagram(plan, language, slow) {
   ipa.append("/");
   for(const s of plan.ipa){
     if(!sounds.includes(s)){ipa.append(s);continue}
-    const b=document.createElement("button"),index=keys.length;
+    const b=document.createElement("span");
     b.textContent=s;
-    b.onclick=()=>animate([{sound:s,index,ms:240}]);
     keys.push(b);ipa.append(b);
   }
   ipa.append("/");
@@ -184,26 +177,28 @@ function mouthDiagram(plan, language, slow) {
     ["o","no",84,97],["a","pan",56,175]]:[["i","see",22,45],["u","food",84,45],
     ["ɛ","bed",31.5,111],["ʌ","cup",60,117],["æ","cat",40.7,171],["ɑ","hot",84,179]];
   for(const [s,word,x,y] of refs){
-    const b=document.createElement("button");
+    const b=document.createElement("span");
     b.className="point"+(sounds.includes(s)?" target":"");
     b.dataset.v=s;b.dataset.word=word;
     b.style.cssText=`left:${x}%;top:${y}px;--ink:${s===plan.focus?"var(--mint)":"var(--gold)"}`;
     const i=document.createElement("i");i.textContent=s;b.append(i,word);
     if(x>75){b.style.flexDirection="row-reverse";b.style.transform="translate(calc(16.5px - 100%),-50%)"}
     else b.style.transform="translate(-16.5px,-50%)";
-    b.onclick=()=>animate([{sound:s,ms:240}]);
     $(".plot").append(b);points.push(b);
   }
   const marker=document.createElement("span");
   marker.className="vowelTarget";$(".plot").append(marker);
-  const demo=sounds.map((sound,index)=>({sound,index,ms:sound==="ɾ"?120:vowels[sound]?410:245}));
-  demo.push({sound:plan.focus,ms:300});
-  // A delegation can arrive before the first spoken token. Hold the target
-  // until speech starts, unless the learner has already picked a sound.
+  // Keep the focus still during the explanation. One motion from rest
+  // illustrates the target. Custom demonstrations supply their own timing.
+  const demo=[{sound:plan.focus,ms:520}];
   let pending=plan.view==="mouth";
-  const start=()=>{if(pending){pending=false;animate(plan.frames||demo)}};
+  const start=()=>{
+    if(!pending)return;
+    pending=false;
+    current=pose("ə");
+    animate(plan.frames||demo);
+  };
   mark(plan.focus,sounds.indexOf(plan.focus));
   draw(current,plan.focus);
-  root.addEventListener("click",e=>{if(e.target.closest(".bipa button,.point"))pending=false},true);
   return {root,start,stop(){disposed=true;cancelAnimationFrame(raf)}};
 }

@@ -122,16 +122,15 @@ async def converse(ws, sounds, language, offer):
         async with asyncio.timeout(25):
             answer = await client.connect(language, focus, offer["sdp"])
         await ws.send_json({"answer": answer})
-        context = json.dumps(focus, ensure_ascii=False)
+        context = json.dumps([item["phrase"] for item in focus], ensure_ascii=False)
         async with asyncio.timeout(20):
             if await ws.receive_text() != "ready":
                 raise ValueError("media channel unavailable")
         if selected and focus:
-            await client.cue("Start this exercise now. Say the target, then invite a retry: " + context)
+            await client.cue("Model this word with one brief physical cue: " + context)
         last = 0
 
         async def check(number, pcm):
-            nonlocal context
             try:
                 result = await coach.judge(language, pcm, context)
             except asyncio.CancelledError:
@@ -149,14 +148,13 @@ async def converse(ws, sounds, language, offer):
             if not result:
                 await ws.send_json({"turn": number, "checked": True})
             else:
-                context = json.dumps(result, ensure_ascii=False)
                 sounds.record(language, result)
-                await ws.send_json({"turn": number, "correction": result, "history": sounds.history(language)})
-                await client.cue("Verified coaching cue. Demonstrate and invite a retry now. "
-                                 + json.dumps(result, ensure_ascii=False))
+                # The learner may already be speaking again when the second
+                # listener finishes. Only update history, never queue more audio.
+                await ws.send_json({"turn": number, "checked": True, "history": sounds.history(language)})
 
         async with asyncio.TaskGroup() as group:
-            display = visuals.Display(client, ws)
+            display = visuals.Display(client, ws, language)
             reader = group.create_task(monitor(client, sounds.db, language, display, lambda: last))
             pending = None
             while True:

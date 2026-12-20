@@ -23,7 +23,7 @@ talk:
     normal_speed: restore usual pace
     mute: disable microphone and discard buffered samples
     unmute: resume capture
-    correction: show heard and target examples, demonstrate and invite retry
+    correction: keep acoustic comparisons in history without a second spoken turn
     retry: keep microphone open, clear previous comparison on new response
     end_or_navigate: release audio, microphone, signalling and analysis
     failure: stop capture and offer reconnect
@@ -41,15 +41,15 @@ talk:
     utterance: save both speakers by call, language and time
     interruption: retain partial text until the final transcript replaces it
     audio: no recordings retained
-  feedback_request: pick a word from the learner's own turn and model a focused retry
+  feedback_request: model one word from the learner's turn and give one short cue
   diagnosis: only attribute a mistake to the learner after acoustic confirmation
   pronunciation_tools:
     scope: previews of target sounds during a call, never measurements of the learner
-    default: animated mouth cutaway with tappable IPA, including stress marks
-    alternate: vowel position chart with reference words
+    default: automatically show a named target and its IPA with one mouth movement, including stress marks
+    alternate: a spoken request for vowel comparison shows the vowel chart
     coach: select view, sequence sounds, set timing, override articulators and hold a pose
-    select_sound: show that target position and interrupt the animation
-    switch_view: retain current demonstration
+    controls: no diagram interaction required or offered
+    speech: one short physical cue or direct answer, then wait for the learner
     transcript: expand or collapse the spoken explanation
     slow_down: change animation speed as well as speech
     speech_or_stop: discard previous animation and pending tool replies
