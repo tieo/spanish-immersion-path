@@ -41,3 +41,5 @@ talk:
     utterance: save both speakers by call, language and time
     interruption: retain partial text until the final transcript replaces it
     audio: no recordings retained
+  feedback_request: pick a word from the learner's own turn and model a focused retry
+  diagnosis: only attribute a mistake to the learner after acoustic confirmation

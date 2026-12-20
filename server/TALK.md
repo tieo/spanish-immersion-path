@@ -32,3 +32,13 @@ select started, language, speaker, text, complete from transcript
 where call_id = (select call_id from transcript order by id desc limit 1)
 order by id;
 ```
+
+Use natural learner speech for pronunciation checks. The learner ruled
+out eSpeak as a stand-in for their voice (“Obviously don't use one of those”).
+Keep recordings out of the repository. The voice on the call comes from
+the subscriber's voice setting.
+
+The pronunciation_checks table records audio duration and outcome per turn.
+A completed check records the model acknowledged by the analysis thread.
+This identifies the separate listener. The live WebRTC session returns no
+model identity. A practice suggestion is not evidence of a detected error.

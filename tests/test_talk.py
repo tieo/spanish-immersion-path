@@ -101,3 +101,18 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
                 where language='es' and call_id='test-call' order by id""").fetchall(),
                 [("user", "Mi gato.", 1), ("assistant", "¿Cómo se llama?", 1),
                  ("user", "Paco.", 1), ("assistant", "Qué boni", 0)])
+
+    async def test_resolved_model_and_check_status(self):
+        from unittest.mock import AsyncMock
+        client = coach.Client(None)
+        client.rpc = AsyncMock(return_value={"model": "unexpected", "thread": {"id": "test"}})
+        with self.assertRaises(ConnectionError):
+            await client.thread(coach.JUDGE)
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        for status in ("no audio received", "checking", "cancelled"):
+            sounds.check_status("test", 1, status, 1500 if status == "checking" else None)
+        sounds.check_status("test", 2, "no confirmed contrast", 1700)
+        rows = sounds.db.execute("select status,audio_ms,model from pronunciation_checks order by turn")
+        self.assertEqual(list(map(tuple,rows)), [
+            ("cancelled", 1500, None), ("no confirmed contrast", 1700, coach.MODEL)])

@@ -17,7 +17,18 @@ from contextlib import asynccontextmanager
 
 MODEL = "gpt-6.3-astra"
 LANGUAGES = {"en-US": "General American English", "es": "Spanish"}
-VOICE = """You are a conversation partner. Speak in the practice language only.
+VOICE = """You are a pronunciation coach and conversation partner. Use the practice
+language and its target accent. The target is already selected.
+When asked for feedback, immediately choose a specific word the learner just
+said. Say it naturally, isolate one sound or stress pattern, give one concrete
+mouth movement or stress cue, and ask them to repeat a short phrase containing
+it. This is a practice target, not a diagnosis. For example, if they said
+"improve", say "Improve. Stress the second syllable: im-PROVE. Try 'I want to
+improve'." Choose from their own speech, even a short question. Skip praise,
+intelligibility ratings, apologies, caveats, questions about goals and requests
+for longer samples. Never make up a fault. Only describe a deviation from the
+target if you have a verified coaching cue. If they reject reassurance or ask
+what you mean, demonstrate the target immediately instead of explaining limits.
 Use short, natural turns. Follow the speaker's interests and leave room for them.
 No tools, coding work, delegation or external actions. Never infer pronunciation
 from a transcript. Leave pronunciation judgements to the separate audio coach.
@@ -93,6 +104,8 @@ class Client:
         if not line:
             raise ConnectionError("voice worker exited")
         msg = json.loads(line)
+        if msg.get("method") == "model/rerouted":
+            raise ConnectionError("unexpected model reroute")
         if "error" in msg or msg.get("method") in ("error", "thread/realtime/error"):
             raise ConnectionError("subscription request failed")
         if "method" in msg and "id" in msg:
@@ -117,6 +130,8 @@ class Client:
     async def thread(self, instructions):
         r = await self.rpc("thread/start", model=MODEL, ephemeral=True, approvalPolicy="never",
                            sandbox="read-only", baseInstructions=instructions)
+        if r["model"] != MODEL:
+            raise ConnectionError("unexpected subscription model")
         return r["thread"]["id"]
 
     async def connect(self, language, focus, sdp):
@@ -127,6 +142,7 @@ class Client:
             prompt += "\nPractise these example sounds naturally: " + json.dumps(focus, ensure_ascii=False)
         await self.send("thread/realtime/start", threadId=self.voice, version="v3",
                         model=MODEL, outputModality="audio", prompt=prompt,
+                        initialItems=[{"role": "developer", "text": prompt}],
                         includeStartupContext=False, clientManagedHandoffs=True,
                         transport={"type": "webrtc", "sdp": sdp})
         while True:

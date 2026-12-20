@@ -40,6 +40,20 @@ class Sounds:
             text text not null, complete integer not null)""")
         self.db.execute("create index if not exists by_call on transcript(call_id, id)")
 
+        self.db.execute("""create table if not exists pronunciation_checks (
+            call_id text, turn integer, started text not null default current_timestamp,
+            status text not null, audio_ms integer, model text,
+            primary key(call_id, turn))""")
+
+    def check_status(self, call_id, turn, status, audio_ms=None):
+        # Only completed checks can attest to the model resolved by thread/start.
+        model = coach.MODEL if status in ("correction", "no confirmed contrast") else None
+        with self.db:
+            self.db.execute("""insert into pronunciation_checks(call_id,turn,status,audio_ms,model)
+                values (?,?,?,?,?) on conflict(call_id,turn) do update set
+                status=excluded.status, audio_ms=coalesce(excluded.audio_ms,audio_ms), model=excluded.model""",
+                (call_id, turn, status, audio_ms, model))
+
     def record(self, language, result):
         with self.db:
             self.db.execute("""insert into sounds(language,heard,target,phrase,cue)
@@ -117,12 +131,18 @@ async def converse(ws, sounds, language, offer):
             nonlocal context
             try:
                 result = await coach.judge(language, pcm, context)
+            except asyncio.CancelledError:
+                sounds.check_status(client.voice, number, "cancelled")
+                raise
             except Exception as error:
+                sounds.check_status(client.voice, number, "failed")
                 log.error("Pronunciation check failed (%s)", type(error).__name__)
                 await ws.send_json({"unavailable": True, "turn": number})
                 return
             if number != last:
+                sounds.check_status(client.voice, number, "superseded")
                 return
+            sounds.check_status(client.voice, number, "correction" if result else "no confirmed contrast")
             if not result:
                 await ws.send_json({"turn": number, "checked": True})
             else:
@@ -151,6 +171,7 @@ async def converse(ws, sounds, language, offer):
                         raise ValueError("bad audio")
                     if not last or pending is not None:
                         raise ValueError("unexpected speech sample")
+                    sounds.check_status(client.voice, last, "checking", len(pcm) // 32)
                     pending = group.create_task(check(last, pcm))
                 elif message["text"] in ("slow", "normal"):
                     await client.cue("Repeat your last phrase slowly, then keep speaking slowly."
@@ -158,6 +179,7 @@ async def converse(ws, sounds, language, offer):
                 elif message["text"] in ("mute", "onset", "retry"):
                     if message["text"] == "onset":
                         last += 1
+                        sounds.check_status(client.voice, last, "no audio received")
                     if pending:
                         pending.cancel()
                         pending = None
