@@ -136,6 +136,8 @@
   .answer + span, .wrong { color: var(--muted); font-size: 15px; }
   .wrong s { color: var(--bad); }
 </style>
+<link rel="stylesheet" href="/static/talk.css">
+<script src="/static/talk.js"></script>
 </head>
 <body>
 <div id="net" hidden>Reconnecting</div>
@@ -167,7 +169,7 @@ const RATINGS = { easy: "Easy", right: "Just right", hard: "Hard" };
 // Voice assistants for the talk unit; the link opens the app on a phone.
 const VOICE = { gemini: { name: "Gemini Live", url: "https://gemini.google.com/app" },
   chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/" } };
-let talkPrompt = "";
+let talkPrompt = "", closeCall;
 // AnkiDroid opens from a tap on Android through the one link it accepts from a browser,
 // its card browser (Chrome launches no app screen that is not marked for browser links,
 // so a link to the deck list falls back to the web); elsewhere AnkiWeb takes its place.
@@ -178,7 +180,8 @@ function openAnki() { ANDROID ? (location.href = ANKI_URL) : window.open(ANKI_UR
 const voiceOrder = () => { const last = localStorage.getItem("sip:voice");
   return Object.keys(VOICE).sort((a, b) => (b === last) - (a === last)); };
 const app = document.getElementById("app");
-let state = null, mode = localStorage.getItem("sip:mode") || "best", tab = "next";
+const previewTalk = location.pathname === "/talk-test/";
+let state = null, mode = previewTalk ? "talk" : localStorage.getItem("sip:mode") || "best", tab = "next";
 
 // A request that hangs (a stalled connection on the way) is cut off and sent again; the
 // connection badge shows while it retries.
@@ -246,12 +249,13 @@ const shortDate = (d, opts = { day: "numeric", month: "short" }) => new Date(d).
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; load(); });
 
 async function load() {
+  closeCall?.(); closeCall = null;
   document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   busy();
   if (tab === "stats") return statsView();
   state = await api("/api/state");
   if (state.floor != null) floor = state.floor;
-  if (state.open) return inProgress(state.open);
+  if (state.open && !previewTalk) return inProgress(state.open);
   return home();
 }
 
@@ -277,25 +281,32 @@ function modeBar() {
 }
 
 async function home() {
+  closeCall?.(); closeCall = null;
   app.innerHTML = statusBar() + modeBar() + '<div id="next"><div class="spin"></div></div>';
   app.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+    if (previewTalk && b.dataset.mode !== "talk") { location.assign("/"); return; }
     mode = b.dataset.mode; localStorage.setItem("sip:mode", mode); home(); });
-  const res = await api(`/api/next?mode=${mode}`);
+  const requested = mode;
+  app.querySelector(".modes .on")?.scrollIntoView({block:"nearest",inline:"nearest"});
   const box = document.getElementById("next");
+  const res = await api(`/api/next?mode=${mode}`);
+  if (!box.isConnected || mode !== requested) return;
   if (!res.options.length) { box.innerHTML = '<div class="empty">Nothing here yet</div>'; return; }
   const [first, ...rest] = res.options;
+  if (first.kind === "talk") {
+    talkPrompt = (await api("/api/talk/prompt")).prompt;
+    if (box.isConnected && mode === requested) closeCall = talkCard(box, primaryCard(first));
+    return;
+  }
   box.innerHTML = "";
   box.append(h(primaryCard(first)));
   rest.forEach(o => box.append(h(altCard(o))));
   box.querySelectorAll("[data-start]").forEach((b, i) => b.onclick = () => startUnit(res.options[i]));
-  if (first.kind === "talk") {
-    talkPrompt = (await api("/api/talk/prompt")).prompt;
-    box.querySelectorAll("[data-voice]").forEach(b => b.onclick = () => startTalk(b.dataset.voice));
-  }
 }
 
 // Copy the prompt and open the assistant inside the tap, which browsers require for both.
 async function startTalk(voice) {
+  if (previewTalk && state.open) { location.assign("/"); return; }
   window.open(VOICE[voice].url, "_blank");
   localStorage.setItem("sip:voice", voice);
   navigator.clipboard.writeText(talkPrompt).catch(() => {});

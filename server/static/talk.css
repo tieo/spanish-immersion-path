@@ -1,0 +1,29 @@
+#duet{--mint:#69dfbb;--gold:#ffbf78; text-align:center}
+#duet .dbrow{display:flex;align-items:center;justify-content:center;gap:8px}
+#duet select{font:inherit;font-weight:600;background:var(--bg);color:var(--text);border:none;max-width:70%;height:44px}
+#duet button{font-size:15px}
+#duet .dbtop{justify-content:space-between}
+#duet .dblink{color:var(--accent);border:0;background:none;padding:10px 6px}
+#duet .dbstage{min-height:316px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:16px 0}
+#duet .dbwave{height:66px;display:flex;align-items:center;gap:4px;color:var(--mint)}
+#duet .dbwave i{background:currentColor;width:4px;border-radius:4px}
+#duet .dbline{font-size:30px;font-weight:550;letter-spacing:-.03em;margin:15px auto;max-width:400px;line-height:1.2;text-wrap:balance}
+#duet .dbpair{display:flex;width:min(100%,360px);margin:7px auto 10px}
+#duet .dbpair div{flex:1;color:#afb5c6;font-size:14px}
+#duet .dbpair div+div{padding-left:12px;border-left:1px solid var(--line)}
+#duet .dbpair strong{display:block;font-weight:500;color:var(--text);font-size:25px}
+#duet b{color:var(--mint);font-weight:650}
+#duet .dbpair div:first-child b{color:var(--gold)}
+#duet .dbgo{background:var(--mint);color:#08241b;border:0;font-weight:650}
+#duet .dbend{color:#ffa092}
+#duet .dbcontrols{border-top:1px solid var(--line);padding-top:16px}
+#duet .dbcontrols button{min-height:48px;flex:auto;padding-inline:8px}
+#duet summary{cursor:pointer;color:#aab1c4;padding:14px}
+#duet a{color:var(--accent)}
+#duet .dbpair div{min-width:0}
+#duet .dbstage,#duet .dbpair strong{overflow-wrap:anywhere}
+#duet .dbcontrols{flex-wrap:wrap}
+#duet .dbwave{max-width:100%}
+#duet .exercise{border-top:1px solid var(--line);padding:12px 0}
+#duet .exercise button{margin:4px}
+#duet button[aria-pressed=true]{border-color:var(--mint)}

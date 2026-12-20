@@ -1,0 +1,198 @@
+// Each call owns its stream, audio graph and signalling socket. Late replies
+// from a previous call must never restart playback or take the microphone.
+function talkCard(root, fallback) {
+  let language = "en-US", history = null, socket, call, scene = "ready", disposed = false;
+  const btn = (key, label, cls = "") => `<button data-action="${key}" class="${cls}">${label}</button>`;
+  const pair = item => `<div class="dbpair"><div>You said<strong>${esc(item.heard)}</strong></div>
+    <div>Coach<strong>${esc(item.target)}</strong></div></div>`;
+  const timer = (c, delay) => {
+    clearTimeout(c.watch);
+    c.watch = setTimeout(() => { if (call === c) fail("connection timeout"); }, delay);
+  };
+
+  function draw() {
+    if (disposed) return;
+    const c = call, past = scene === "history", ready = scene === "ready";
+    const item = c?.correction;
+    const label = c?.muted ? "Muted" : ({ready:"Voice conversation", connecting:"Connecting",
+      speaking:"Coach speaking", listening:"Listening", retry:"Listening again", offline:"Call disconnected",
+      denied:"Microphone unavailable", history:"Sound history", busy:"Call already active"})[scene];
+    const focus = (history||[]).filter(h => h.focus).map(h => h.phrase);
+    root.innerHTML = `<section id="duet"><div class="dbrow dbtop">
+      <select aria-label="Practice language" ${c ? "disabled" : ""}>
+        <option value="en-US">General American English</option><option value="es" ${language==="es"?"selected":""}>Spanish</option>
+      </select>${c ? btn("speed", c.slow ? "Normal speed" : "Slow down","dblink")
+        : btn(past?"back":"history",past?"Back":"History","dblink")}</div>
+      <div class="dbstage">
+      ${c?.connected && !c.muted ? '<div class="dbwave" aria-hidden="true">'+Array.from({length:35},()=>'<i></i>').join("")+'</div>' : ""}
+      <span role="status">${label}</span>
+      ${past ? history===null ? "Loading" : history.map(h=>`<div class="exercise"><b>${esc(h.phrase)}</b> · ${h.occurrences}
+        ${pair(h)}${btn("focus-"+h.id,h.focus?"Remove from next call":"Practise next time","dblink")}
+        ${btn("now-"+h.id,"Practise now","dbgo")}</div>`).join("") || "No corrections yet" :
+        `<div class="dbline" dir="auto">${esc(item?.phrase || c?.caption || (ready ?
+          (language==="es"?"¿Qué tal tu día?":"How’s your day going?"):""))}</div>
+        ${item ? pair(item)+esc(item.cue) : ready && focus.length ? "Next focus · "+esc(focus.join(", ")) : ""}`}
+      ${c?.unavailable ? '<span role="status">Pronunciation check unavailable</span>' : ""}
+      </div>
+      ${past ? "" : `<div class="dbrow dbcontrols">${c ?
+        btn("mute",c.muted?"Unmute":"Mute")+(item&&!c.muted?btn("retry","Try again","dbgo"):"")+btn("end","End call","dbend")
+        :btn("start",ready?"Start call":"Reconnect","dbgo")}</div>`}
+      ${!c && !past && language==="es" ? '<details><summary>Use another assistant</summary>'+fallback+'</details>':""}
+      </section>`;
+    root.querySelectorAll("[data-voice]").forEach(b=>b.onclick=()=>{dispose();startTalk(b.dataset.voice)});
+    if (c && !c.connected) root.querySelectorAll('[data-action="mute"],[data-action="speed"]').forEach(b=>b.disabled=true);
+  }
+
+  function stop() {
+    const c = call;
+    call = null;
+    if (socket) { socket.onclose = socket.onmessage = null; socket.close(); socket = null; }
+    if (!c) return;
+    clearTimeout(c.watch);
+    cancelAnimationFrame(c.frame);
+    c.stream?.getTracks().forEach(t=>t.stop());
+    c.pc?.close();
+    c.audio.pause();
+    c.audio.srcObject = null;
+    c.ctx?.close();
+  }
+  function dispose() {
+    disposed = true;
+    stop();
+    root.onclick = root.onchange = null;
+    window.removeEventListener("pagehide",dispose);
+  }
+  function fail(reason, next="offline") {
+    stop();
+    scene=next;
+    draw();
+    report("voice", reason);
+  }
+  function open() {
+    const ws = socket = new WebSocket(new URL("/api/voice/"+language, location.href.replace(/^http/,"ws")));
+    ws.onclose = e=>{if(socket===ws) fail("Voice socket "+e.code,e.code===1013?"busy":"offline")};
+    ws.onmessage = async e=>{
+      if (socket !== ws) return;
+      try {
+        const msg=JSON.parse(e.data), c=call;
+        if (msg.history) history=msg.history;
+        if (msg.answer && c) await c.pc.setRemoteDescription({type:"answer",sdp:msg.answer});
+        if (socket !== ws) return;
+        if (msg.correction && c && msg.turn===c.turn && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
+        if (msg.unavailable && c) c.unavailable=true;
+        draw();
+      } catch { if(socket===ws) fail("Invalid voice response"); }
+    };
+    return ws;
+  }
+  function event(c, msg) {
+    if (call!==c) return;
+    if ((msg.type==="input_transcript.added" || (msg.type==="turn.created" && msg.turn?.role==="user")) && !c.muted) {
+      if (!c.talking) {
+        c.turn++;
+        socket.send("onset");
+        c.audio.muted=false;
+        c.talking=true; c.caption=""; c.correction=null; scene="listening"; draw();
+      }
+    } else if (msg.type==="output_transcript.added") {
+      if (scene!=="speaking") {scene="speaking";c.caption="";draw();}
+      c.caption=(c.caption+msg.item.text).slice(-300);
+      if (!c.correction) root.querySelector(".dbline").textContent=c.caption;
+    } else if (msg.type==="turn.done") {
+      if (msg.turn.role==="user") {
+        if (!c.talking || c.muted) return;
+        c.talking=false;
+        // Allow for the media clock starting before the channel opens. Never
+        // submit the tail of a long utterance as a complete pronunciation.
+        const duration=msg.turn.end_ms-msg.turn.start_ms;
+        const count=Math.ceil(duration/100)+12;
+        if (!(duration>0) || count>200 || c.blocks.length*100+300<duration) {
+          c.unavailable=true;draw();return;
+        }
+        const pieces=c.blocks.slice(-count);
+        c.blocks=[];
+        if (pieces.length && socket.readyState===1) socket.send(new Blob(pieces));
+      } else if (!c.talking) {scene=c.correction?"retry":"listening";draw();}
+    } else if (msg.type==="error") fail("Voice channel error");
+  }
+  async function start(practice) {
+    if (call) return;
+    const c=call={audio:new Audio(),turn:0,blocks:[],muted:false,slow:false};
+    scene="connecting"; draw(); timer(c,35000);
+    try {
+      const ws=socket||open();
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      if (call!==c) {stream.getTracks().forEach(t=>t.stop());return;}
+      c.stream=stream;
+      stream.getAudioTracks()[0].onended=()=>{if(call===c)fail("Microphone ended","denied")};
+      const ctx=c.ctx=new AudioContext({sampleRate:16000});
+      await ctx.resume();
+      await ctx.audioWorklet.addModule("/static/capture.js");
+      if (call!==c) return;
+      const mic=ctx.createMediaStreamSource(stream), tap=new AudioWorkletNode(ctx,"capture");
+      mic.connect(tap).connect(ctx.destination);
+      tap.port.onmessage=e=>{
+        if(call!==c || c.muted || !c.connected)return;
+        c.blocks.push(e.data);
+        if(c.blocks.length>200) c.blocks.shift();
+      };
+      const meter=ctx.createAnalyser();
+      mic.connect(meter);
+      const samples=new Uint8Array(meter.frequencyBinCount);
+      function levels(){
+        if(call!==c)return;
+        meter.getByteFrequencyData(samples);
+        root.querySelectorAll(".dbwave i").forEach((el,i)=>el.style.height=(4+samples[i*4]/5)+"px");
+        c.frame=requestAnimationFrame(levels);
+      }
+      levels();
+      const pc=c.pc=new RTCPeerConnection();
+      pc.addTrack(stream.getAudioTracks()[0],stream);
+      pc.ontrack=e=>{
+        if(call!==c)return;
+        c.audio.srcObject=new MediaStream([e.track]);
+        c.audio.play().catch(()=>{if(call===c)fail("Voice playback blocked")});
+      };
+      pc.onconnectionstatechange=()=>{
+        if(call!==c)return;
+        if(pc.connectionState==="failed")fail("Media connection lost");
+        else if(pc.connectionState==="disconnected")timer(c,8000);
+        else if(pc.connectionState==="connected"&&c.connected)clearTimeout(c.watch);
+      };
+      const dc=pc.createDataChannel("oai-events");
+      dc.onopen=()=>{if(call===c){clearTimeout(c.watch);c.connected=true;scene="listening";draw()}};
+      dc.onclose=()=>{if(call===c)fail("Voice channel closed")};
+      dc.onmessage=e=>{try{event(c,JSON.parse(e.data))}catch{if(call===c)fail("Invalid voice event")}};
+      const offer=await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if(call!==c)return;
+      const send=()=>{if(call===c)ws.send(JSON.stringify({sdp:offer.sdp,practice}))};
+      if(ws.readyState===1)send();else ws.onopen=send;
+    } catch(e) {if(call===c)fail(e.name,e.name==="NotAllowedError"?"denied":"offline")}
+  }
+  root.onchange=e=>{
+    if(call || !e.target.matches("select"))return;
+    stop(); history=null; language=e.target.value; draw(); open();
+  };
+  root.onclick=e=>{
+    const action=e.target.closest("[data-action]")?.dataset.action;
+    if(!action)return;
+    const [key,id]=action.split("-"), c=call;
+    if(key==="start"||key==="now")return start(Number(id)||null);
+    if(key==="end"){stop();scene="ready";open()}
+    if(key==="history"){scene="history";if(!socket)open()}
+    if(key==="back")scene="ready";
+    if(key==="focus" && socket?.readyState===1)socket.send(JSON.stringify({focus:+id,enabled:!history.find(h=>h.id===+id).focus}));
+    if(key==="mute" && c){
+      c.muted=!c.muted; c.blocks=[]; c.talking=false;
+      c.stream.getAudioTracks()[0].enabled=!c.muted;
+      if(c.muted)socket.send("mute");
+    }
+    if(key==="speed" && c){c.slow=!c.slow; socket.send(c.slow?"slow":"normal")}
+    if(key==="retry" && c){socket.send("retry");c.audio.muted=true;c.correction=null;c.caption="";scene="retry"}
+    draw();
+  };
+  window.addEventListener("pagehide",dispose);
+  draw();open();
+  return dispose;
+}

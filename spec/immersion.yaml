@@ -4,10 +4,35 @@ identity:
   preserved: [start_url, scope, deck_names, note_types, database, session_ids, storage_keys]
   on_open: preserve_current_unit_and_progress
 talk:
-  status: design_review
+  status: approved
   languages: [es, en-US]
   input: microphone_audio
   preferred_output: native_audio
   interruption: cancel_pending_reply_and_stop_playback
   uncertain_contrast: withhold_correction
   recurrence: isolated_by_language
+  design: B with the slowdown control from C
+  billing: ChatGPT subscription only
+  idle:
+    language: load that language's history and focus
+    start: request microphone on tap and negotiate WebRTC
+    other_assistant: preserve Spanish prompt and result flow
+  call:
+    speech: interrupt coach and start next turn
+    slow_down: ask voice to repeat slowly and maintain slower pace
+    normal_speed: restore usual pace
+    mute: disable microphone and discard buffered samples
+    unmute: resume capture
+    correction: show heard and target examples, demonstrate and invite retry
+    retry: keep microphone open, clear previous comparison on new response
+    end_or_navigate: release audio, microphone, signalling and analysis
+    failure: stop capture and offer reconnect
+  history:
+    focus: toggle a sound for the next call
+    practise_now: start a call about that sound
+    back: return to ready
+  controls:
+    activate: tap, click, Enter or Space
+    tab: native focus order
+    select: native keyboard and touch, Escape dismisses without change
+    otherwise: native browser behaviour with no call action
