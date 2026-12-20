@@ -36,3 +36,8 @@ talk:
     tab: native focus order
     select: native keyboard and touch, Escape dismisses without change
     otherwise: native browser behaviour with no call action
+  transcript:
+    store: private speech database
+    utterance: save both speakers by call, language and time
+    interruption: retain partial text until the final transcript replaces it
+    audio: no recordings retained

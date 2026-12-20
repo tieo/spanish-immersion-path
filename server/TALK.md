@@ -21,3 +21,14 @@ does not identify the model that ultimately speaks in its session event.
 Slow down asks that voice to repeat slowly. It does not impose a fixed
 playback ratio. Spanish R corrections are withheld because a synthesized
 trill in connected speech was classified as a tap in two listening passes.
+
+For call review, the private transcript table holds both speakers in order.
+The start time is UTC. A partial turn has complete = 0, including when
+the connection ends before the final caption. The application stores text
+only. Read the latest call on the worker with this query.
+
+```sql
+select started, language, speaker, text, complete from transcript
+where call_id = (select call_id from transcript order by id desc limit 1)
+order by id;
+```

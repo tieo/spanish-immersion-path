@@ -34,6 +34,12 @@ class Sounds:
             occurrences integer default 1, focus integer default 0,
             primary key(language,heard,target))""")
 
+        self.db.execute("""create table if not exists transcript (
+            id integer primary key, call_id text not null, language text not null,
+            started text not null default current_timestamp, speaker text not null,
+            text text not null, complete integer not null)""")
+        self.db.execute("create index if not exists by_call on transcript(call_id, id)")
+
     def record(self, language, result):
         with self.db:
             self.db.execute("""insert into sounds(language,heard,target,phrase,cue)
@@ -54,11 +60,38 @@ class Sounds:
                 raise ValueError("unknown exercise")
 
 
-async def monitor(client):
+async def monitor(client, db, language):
+    # Both speakers can be mid-turn during an interruption. Persist each piece
+    # before the next await, so even abrupt hangups leave a readable partial.
+    pending = {}
     while True:
         event = await client.read()
-        if event.get("method") == "thread/realtime/closed":
+        method = event.get("method")
+        if method == "thread/realtime/closed":
             return
+        if method not in ("thread/realtime/transcript/delta", "thread/realtime/transcript/done"):
+            continue
+        part = event["params"]
+        speaker = part["role"]
+        if speaker not in ("user", "assistant"):
+            continue
+        final = method.endswith("/done")
+        text = part["text" if final else "delta"]
+        if not text:
+            if final:
+                pending.pop(speaker, None)
+            continue
+        with db:
+            if speaker not in pending:
+                pending[speaker] = db.execute("""insert into transcript
+                    (call_id, language, speaker, text, complete) values (?, ?, ?, ?, ?)""",
+                    (client.voice, language, speaker, text, final)).lastrowid
+            elif final:
+                db.execute("update transcript set text=?, complete=1 where id=?", (text, pending[speaker]))
+            else:
+                db.execute("update transcript set text=text || ? where id=?", (text, pending[speaker]))
+        if final:
+            pending.pop(speaker, None)
 
 
 async def converse(ws, sounds, language, offer):
@@ -100,7 +133,7 @@ async def converse(ws, sounds, language, offer):
                                  + json.dumps(result, ensure_ascii=False))
 
         async with asyncio.TaskGroup() as group:
-            reader = group.create_task(monitor(client))
+            reader = group.create_task(monitor(client, sounds.db, language))
             pending = None
             while True:
                 incoming = group.create_task(ws.receive())

@@ -73,3 +73,31 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
                 await converse(ws, sounds, "en-US", dict(sdp="offer", practice=1))
         client.cue.assert_not_awaited()
         self.assertEqual(client.connect.await_args.args[1][0]["heard"], "like bed")
+
+    async def test_transcript_survives_disconnect(self):
+        import sqlite3
+        import tempfile
+        from unittest.mock import AsyncMock
+        from server.call import monitor
+        with tempfile.TemporaryDirectory() as tmp:
+            path = tmp + "/speech.db"
+            sounds = Sounds(path)
+            client = AsyncMock(voice="test-call")
+            client.read.side_effect = [
+                {"method": "thread/realtime/transcript/" + kind,
+                 "params": {"role": role, "delta" if kind == "delta" else "text": text}}
+                for kind, role, text in [
+                    ("delta", "user", "Mi"), ("delta", "user", " gato"),
+                    ("delta", "assistant", "¿Cómo"), ("done", "user", "Mi gato."),
+                    ("done", "assistant", "¿Cómo se llama?"),
+                    ("done", "user", "Paco."), ("delta", "assistant", "Qué boni")]]
+            client.read.side_effect = [*client.read.side_effect, ConnectionError()]
+            with self.assertRaises(ConnectionError):
+                await monitor(client, sounds.db, "es")
+            sounds.db.close()
+            db = sqlite3.connect(path)
+            self.addCleanup(db.close)
+            self.assertEqual(db.execute("""select speaker, text, complete from transcript
+                where language='es' and call_id='test-call' order by id""").fetchall(),
+                [("user", "Mi gato.", 1), ("assistant", "¿Cómo se llama?", 1),
+                 ("user", "Paco.", 1), ("assistant", "Qué boni", 0)])
