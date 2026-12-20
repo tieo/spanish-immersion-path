@@ -54,7 +54,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
           peer = ws;
           if (m.startsWith("{") && JSON.parse(m).sdp) {
             offers++;
-            ws.send(JSON.stringify({visual: {word: "accent", ipa: "ˈæk.sɛnt", focus: "æ", view: "mouth"}, turn: 0}));
+            assert.equal(JSON.parse(m).canvas,true);
           }
         });
       });
@@ -66,13 +66,18 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
         await page.waitForSelector("[data-action=start]", {timeout: 3000});
       } else {
         await page.waitForFunction(() => window.dc, null, {timeout: 3000});
+        await page.evaluate(() => dc.onopen());
         await page.evaluate(() => dc.onmessage({data: JSON.stringify({type: "output_transcript.added",
           item: {text: "Accent. Stress the first syllable."}})}));
+        assert.equal(await page.locator(".dbline").isVisible(), false);
+        await page.locator("summary").click();
+        assert.match(await page.locator(".dbline").innerText(), /Stress the first/);
+        await page.locator("summary").click();
+        peer.send(JSON.stringify({visual: {word: "accent", ipa: "ˈæk.sɛnt", focus: "æ", view: "mouth"}, turn: 0}));
         await page.waitForSelector(".bmouth", {timeout: 3000});
         assert.match(await page.locator(".dbstage").innerText(), /Coach speaking[\s\S]*æ/);
         assert.equal(await page.locator(".dbline").isVisible(), false);
         await page.evaluate(() => {
-          dc.onopen();
           window.emit = msg => dc.onmessage({data: JSON.stringify(msg)});
           emit({type:"turn.created",turn:{role:"user"}});
         });

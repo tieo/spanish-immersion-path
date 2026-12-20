@@ -21,7 +21,7 @@ function talkCard(root, fallback, resume) {
       speaking:"Coach speaking", listening:"Listening", retry:"Listening again", offline:"Call disconnected",
       denied:"Microphone unavailable", history:"Sound history", busy:"Call already active"})[scene];
     const focus = (history||[]).filter(h => h.focus).map(h => h.phrase);
-    const expanded=c?.diagram && root.querySelector(".dbstage details")?.open;
+    const expanded=c?.connected && root.querySelector(".dbstage details")?.open;
     root.innerHTML = `<section id="duet"><div class="dbrow dbtop">
       <select aria-label="Practice language" ${c ? "disabled" : ""}>
         <option value="en-US">General American English</option><option value="es" ${language==="es"?"selected":""}>Spanish</option>
@@ -43,14 +43,23 @@ function talkCard(root, fallback, resume) {
         :btn("start",ready?"Start call":"Reconnect","dbgo")}</div>`}
       ${!c && !past && language==="es" ? '<details><summary>Use another assistant</summary>'+fallback+'</details>':""}
       </section>`;
-    if (c?.diagram) {
+    if (c?.diagram || c?.connected) {
       const line=root.querySelector(".dbline"), details=document.createElement("details");
       const summary=document.createElement("summary");
       summary.textContent="Transcript";
       details.open=!!expanded;
-      line.before(c.diagram.root,details);
+      if(c.diagram)line.before(c.diagram.root);
+      line.before(details);
       details.append(summary,line);
-      if(item)details.before(root.querySelector(".dbfeedback"));
+      if(item){
+        const feedback=root.querySelector(".dbfeedback");
+        if(!c.diagram){
+          const phrase=document.createElement("b");
+          phrase.textContent=item.phrase;
+          feedback.prepend(phrase);
+        }
+        details.before(feedback);
+      }
       line.textContent=c.caption||"";
     }
     root.querySelectorAll("[data-voice]").forEach(b=>b.onclick=()=>{dispose();startTalk(b.dataset.voice)});
@@ -155,7 +164,7 @@ function talkCard(root, fallback, resume) {
       c.diagram?.start();
       if (scene!=="speaking") {scene="speaking";c.caption="";draw();}
       c.caption=(c.caption+msg.item.text).slice(-300);
-      if (!c.correction || c.diagram) root.querySelector(".dbline").textContent=c.caption;
+      root.querySelector(".dbline").textContent=c.caption;
     } else if (msg.type==="turn.done") {
       if (msg.turn.role==="user") {
         if (!c.talking || c.muted) return;
@@ -255,7 +264,7 @@ function talkCard(root, fallback, resume) {
       const offer=await pc.createOffer();
       await pc.setLocalDescription(offer);
       if(call!==c)return;
-      const send=()=>{if(call===c)ws.send(JSON.stringify({sdp:offer.sdp,practice}))};
+      const send=()=>{if(call===c)ws.send(JSON.stringify({sdp:offer.sdp,practice,canvas:true}))};
       if(ws.readyState===1)send();else ws.onopen=send;
     } catch(e) {if(call===c)fail(e.name,e.name==="NotAllowedError"?"denied":"offline")}
   }

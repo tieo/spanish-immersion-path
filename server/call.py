@@ -78,7 +78,7 @@ class Sounds:
                 raise ValueError("unknown exercise")
 
 
-async def monitor(client, db, language, board=None):
+async def monitor(client, db, language, board=None, legacy=None):
     # Both speakers can be mid-turn during an interruption. Persist each piece
     # before the next await, so even abrupt hangups leave a readable partial.
     pending = {}
@@ -97,21 +97,20 @@ async def monitor(client, db, language, board=None):
         text = part["text" if final else "delta"]
         if board and final and speaker == "assistant" and text:
             board.recent = board.recent[-5:] + [{"assistant": text[-800:]}]
-        if not text:
-            if final:
-                pending.pop(speaker, None)
-            continue
-        with db:
-            if speaker not in pending:
-                pending[speaker] = db.execute("""insert into transcript
-                    (call_id, language, speaker, text, complete) values (?, ?, ?, ?, ?)""",
-                    (client.voice, language, speaker, text, final)).lastrowid
-            elif final:
-                db.execute("update transcript set text=?, complete=1 where id=?", (text, pending[speaker]))
-            else:
-                db.execute("update transcript set text=text || ? where id=?", (text, pending[speaker]))
+        if text:
+            with db:
+                if speaker not in pending:
+                    pending[speaker] = db.execute("""insert into transcript
+                        (call_id, language, speaker, text, complete) values (?, ?, ?, ?, ?)""",
+                        (client.voice, language, speaker, text, final)).lastrowid
+                elif final:
+                    db.execute("update transcript set text=?, complete=1 where id=?", (text, pending[speaker]))
+                else:
+                    db.execute("update transcript set text=text || ? where id=?", (text, pending[speaker]))
         if final:
             pending.pop(speaker, None)
+        if speaker == "user" and legacy is not None:
+            await legacy.receive(text, final)
 
 
 async def converse(ws, sounds, language, offer):
@@ -177,7 +176,8 @@ async def converse(ws, sounds, language, offer):
         async with asyncio.TaskGroup() as group:
             board = canvas.Board(ws, group, language)
             display = visuals.Display(ws, language, board)
-            reader = group.create_task(monitor(client, sounds.db, language, board))
+            legacy = None if offer.get("canvas") is True else visuals.LegacyReferences(ws, language)
+            reader = group.create_task(monitor(client, sounds.db, language, board, legacy))
             listener = group.create_task(listen())
             submitted = 0
             while True:
@@ -208,6 +208,11 @@ async def converse(ws, sounds, language, offer):
                     key = "text" if "text" in part else "delta"
                     if not isinstance(part.get(key), str) or len(part[key]) > 1200:
                         raise ValueError("invalid drawing input")
+                    if legacy and legacy.enabled and legacy.active == last and part.get("turn") == last:
+                        # The first canvas build sent ordered fragments before it
+                        # advertised the capability in its SDP offer.
+                        legacy.enabled = False
+                        board.prepare(last)
                     if last and part.get("turn") == last and board.accepting:
                         await display.transcript({"role": "user", key: part[key]}, key == "text", last)
                 elif message["text"] in ("slow", "normal"):
@@ -215,9 +220,14 @@ async def converse(ws, sounds, language, offer):
                                      if message["text"] == "slow" else "Resume normal speaking speed.")
                 elif message["text"] in ("mute", "onset", "retry"):
                     display.interrupt()
+                    if legacy:
+                        legacy.stop()
                     if message["text"] == "onset":
                         last += 1
-                        board.prepare(last)
+                        if legacy and legacy.enabled:
+                            await legacy.onset(last)
+                        else:
+                            board.prepare(last)
                         sounds.check_status(client.voice, last, "no audio received")
                     else:
                         drop_waiting()

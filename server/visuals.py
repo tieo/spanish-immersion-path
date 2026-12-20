@@ -169,6 +169,45 @@ class Display:
             self.shown = word
 
 
+class LegacyReferences:
+    """Older tabs send onset and PCM, but no text or canvas capability.
+
+    The two streams can arrive in either order. Match their user turns
+    by ordinal and never let this path start asynchronous drawing work.
+    """
+    def __init__(self, ws, language):
+        self.display = Display(ws, language)
+        self.index = 1
+        self.completed = None
+        self.active = None
+        self.buffer = ""
+        self.enabled = True
+
+    def stop(self):
+        self.active = None
+        self.display.interrupt()
+
+    async def onset(self, turn):
+        self.stop()
+        self.active = turn
+        if self.completed and self.completed[0] == turn:
+            await self.display.transcript({"text": self.completed[1]}, True, turn)
+            self.completed = None
+        elif self.enabled and turn == self.index and self.buffer:
+            await self.display.transcript({"text": self.buffer}, True, turn)
+
+    async def receive(self, text, final):
+        if not self.enabled:
+            return
+        self.buffer = (text if final else self.buffer + text)[-1200:]
+        if self.active == self.index:
+            await self.display.transcript({"text": self.buffer}, True, self.index)
+        if final:
+            self.completed = (self.index, self.buffer)
+            self.buffer = ""
+            self.index += 1
+
+
 class DrawingTools:
     def __init__(self, client, emit):
         self.client = client

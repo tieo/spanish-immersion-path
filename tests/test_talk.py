@@ -204,7 +204,50 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         attempt(1)
         with patch.object(coach, "session", session), patch.object(coach, "judge", judge), \
                 patch("server.canvas.Board.run", prepare):
-            await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
+            await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer", canvas=True)), 2)
         self.assertEqual([(m["turn"], "correction" in m) for m in received], [(1,False),(3,True)])
         self.assertEqual(sounds.history("en-US")[0]["occurrences"], 2)
         client.cue.assert_not_awaited()
+
+    async def test_pre_canvas_tab_receives_reference_from_voice_transcript(self):
+        import asyncio
+        from contextlib import asynccontextmanager
+        from unittest.mock import AsyncMock, patch
+        from server import visuals
+        from server.call import converse
+
+        user = " Tell me how you think I'm pronouncing the word immersion"
+        events = asyncio.Queue()
+        incoming = asyncio.Queue()
+        client = AsyncMock(voice="old")
+        client.read.side_effect = events.get
+        client.connect.return_value = "answer"
+        ws = AsyncMock()
+        ws.receive_text.return_value = "ready"
+        incoming.put_nowait({"type":"websocket.receive", "text":"onset"})
+
+        async def receive():
+            if incoming.empty():
+                for text in (user[:-9], user[-9:]):
+                    events.put_nowait({"method":"thread/realtime/transcript/delta",
+                                       "params":{"role":"user","delta":text}})
+                events.put_nowait({"method":"thread/realtime/transcript/done",
+                                   "params":{"role":"user","text":user}})
+                events.put_nowait({"method":"thread/realtime/closed"})
+            return await incoming.get()
+
+        ws.receive.side_effect = receive
+
+        @asynccontextmanager
+        async def session():
+            yield client
+
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        visuals.reference.cache_clear()
+        self.addCleanup(visuals.reference.cache_clear)
+        with patch.object(coach, "session", session), patch.dict(visuals.LEXICONS,
+                {"en-US":"immersion\t/ˌɪˈmɝʒən/\n".encode()}):
+            await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
+        diagrams = [m.args[0] for m in ws.send_json.await_args_list if "visual" in m.args[0]]
+        self.assertEqual([(m["turn"],m["visual"]["ipa"]) for m in diagrams], [(1,"ˌɪˈmɝʒən")])

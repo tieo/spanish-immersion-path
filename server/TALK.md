@@ -61,6 +61,12 @@ The session can draw, edit, point, zoom, pause, seek, resume, replay or
 clear a scene. Slow down replays the motion at reduced speed and requests
 slower speech. Reduced motion uses the final pose.
 
+The SDP offer advertises canvas support. Tabs that only send onset and
+audio can still render dictionary diagrams. Match server transcript turns
+to those onsets by ordinal. The first ordered text message switches an
+unversioned canvas client to the browser stream for the rest of the call.
+Spoken captions stay under Transcript even while a drawing is pending.
+
 For automatic speech references set SIP_IPA_EN and SIP_IPA_ES to local
 copies of the en_US and es_ES tab-separated word lists from
 [ipa-dict](https://github.com/open-dict-data/ipa-dict). A named word can

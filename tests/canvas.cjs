@@ -30,10 +30,10 @@ test("animate, hold, seek, replay slowly and cancel a general scene", async () =
       },8);
     });
     await page.clock.runFor(950);
+    await page.evaluate(()=>d.control("pause"));
     const mid=await pos();
     assert.notEqual(start,mid);
     assert.ok(parseFloat(mid.slice(10))>100);
-    await page.evaluate(()=>d.control("pause"));
     await page.clock.runFor(2200);
     assert.equal(await pos(),mid);
     await page.evaluate(()=>d.control("seek",2000));

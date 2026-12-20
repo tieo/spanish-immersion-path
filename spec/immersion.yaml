@@ -59,7 +59,8 @@ talk:
     coach: select view, sequence sounds, set timing, override articulators and hold a pose
     controls: no diagram interaction required or offered
     speech: one short physical cue or direct answer, then wait for the learner
-    transcript: expand or collapse the spoken explanation
+    transcript: keep the spoken explanation collapsed until expanded even while waiting for a visual
+    compatibility: tabs with only speech onset and audio receive references from the matching server transcript
     slow_down: change animation speed as well as speech
     speech_or_stop: retain the illustration through speech, discard pending tool replies on interruption
     missing_or_invalid: continue the voice conversation and transcript

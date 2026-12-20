@@ -78,3 +78,23 @@ class VisualTest(unittest.IsolatedAsyncioTestCase):
                 for text in ("An accent is interesting", "How do I pronounce it?", "Pronounce missing"):
                     await display.transcript({"role":"user","text":text}, True, 2)
                 ws.send_json.assert_awaited_once()
+
+    async def test_old_tab_turn_order_and_interruption(self):
+        from server import visuals
+        ws = AsyncMock()
+        relay = visuals.LegacyReferences(ws, "en-US")
+        text = "Tell me how you think I'm pronouncing the word immersion"
+        with patch.object(visuals, "reference", return_value={"word": "immersion"}):
+            await relay.receive(text, True)
+            ws.send_json.assert_not_awaited()
+            await relay.onset(1)
+            ws.send_json.assert_awaited_once_with({"visual":{"word":"immersion"}, "turn":1})
+            await relay.onset(2)
+            relay.stop()
+            await relay.receive(text, True)
+            await relay.onset(3)
+            await relay.onset(4)
+            await relay.receive(text, True)
+            ws.send_json.assert_awaited_once()
+            await relay.receive(text, True)
+            self.assertEqual(ws.send_json.await_args.args[0]["turn"], 4)
