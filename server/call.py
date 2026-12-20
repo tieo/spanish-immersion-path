@@ -8,13 +8,16 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import sqlite3
+import stat
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
-from starlette.responses import FileResponse, HTMLResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
@@ -193,6 +196,56 @@ async def converse(ws, sounds, language, offer):
 
 
 active = asyncio.Lock()
+connections = set()
+
+
+def lease_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate drain lease key")
+    return fields
+
+
+def draining():
+    directory = os.open(os.environ["SIP_STATE"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open("drain.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except FileNotFoundError:
+        return False
+    finally:
+        os.close(directory)
+    try:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise ValueError("unsafe drain lease")
+        data = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    if len(data) > 4096:
+        raise ValueError("oversized drain lease")
+    lease = json.loads(data, object_pairs_hook=lease_fields)
+    expiry = lease.get("expires_at") if isinstance(lease, dict) else None
+    if type(expiry) not in (int, float) or not math.isfinite(expiry) or expiry < 0:
+        raise ValueError("invalid drain lease")
+    return expiry > time.time()
+
+
+def admission_closed():
+    try:
+        return draining()
+    except (KeyError, OSError, ValueError, OverflowError, RecursionError) as error:
+        log.error("Cannot read Talk drain lease (%s)", type(error).__name__)
+        return None
+
+
+async def release_status(request):
+    closed = admission_closed()
+    return JSONResponse({
+        "source_sha": os.environ.get("SIP_RELEASE_REV"),
+        "asset_revision": REVISION,
+        "active_websockets": len(connections),
+        "draining": closed,
+    }, status_code=503 if closed is None else 200, headers={"Cache-Control": "no-store"})
 
 
 async def talk(ws):
@@ -200,6 +253,19 @@ async def talk(ws):
     if origin.netloc != ws.headers.get("host") or origin.scheme != ("https" if ws.url.scheme == "wss" else "http"):
         await ws.close()
         return
+    # The single worker must register before its first await. A status request
+    # after atomic lease publication then sees every previously admitted socket.
+    if admission_closed() is not False:
+        await ws.close(1013)
+        return
+    connections.add(id(ws))
+    try:
+        await serve_socket(ws)
+    finally:
+        connections.remove(id(ws))
+
+
+async def serve_socket(ws):
     await ws.accept()
     db = Sounds(Path(os.environ["SIP_STATE"]) / "speech.db")
     try:
@@ -262,6 +328,7 @@ def asset(filename):
 
 app = Starlette(routes=[
     WebSocketRoute("/api/voice/{language}", talk),
+    Route("/internal/talk/status", release_status),
     Route("/talk-test/", preview),
     *(Route("/static/" + name, asset(name)) for name in ASSETS),
 ])

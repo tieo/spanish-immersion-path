@@ -51,3 +51,25 @@ provides a reference pronunciation. An unsupported spelling or symbol
 leaves the conversation running. The coach can request a chart or timed
 demonstration by voice. The independent acoustic check updates history
 without starting a second reply.
+
+## Preview releases
+
+Use one worker and set SIP_RELEASE_REV to the exact source commit. The deployer
+reads GET /internal/talk/status directly through the service Unix socket. Keep
+that path out of the public proxy. The uncached JSON response contains
+source_sha (null when unset), asset_revision, active_websockets and draining.
+The count covers every admitted WebSocket, including handshakes and cleanup.
+
+Before replacement, atomically rename a root-owned regular file with mode
+0644 onto SIP_STATE/drain.json. Its JSON object has one expires_at field in
+Unix seconds. Keep the lease short and renew it with the same atomic operation
+through start, readiness checks and any rollback. Every instance reads the
+same lease. A live lease rejects new upgrades while admitted connections
+finish. Wait for HTTP 200, draining true and active_websockets zero before
+stopping the old worker. A malformed or unreadable lease blocks admission
+and returns HTTP 503 with draining null. Verify both revisions on the new
+worker, then unlink the lease. Expired leases reopen admission automatically.
+
+The state directory is writable by the worker. The lease coordinates a
+trusted worker and deployer. The deployer must use safe file creation and
+replacement in that directory and avoid following worker-created links.
