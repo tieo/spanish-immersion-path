@@ -231,10 +231,14 @@ active = asyncio.Lock()
 connections = set()
 
 
+class LeaseError(ValueError):
+    """A fixed diagnostic safe to include in a report."""
+
+
 def lease_fields(pairs):
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        raise ValueError("duplicate drain lease key")
+        raise LeaseError("duplicate drain lease key")
     return fields
 
 
@@ -245,7 +249,7 @@ def draining():
     try:
         # Host root may have no UID mapping in the service namespace.
         if mount is not None and not os.fstatvfs(directory).f_flag & os.ST_RDONLY:
-            raise ValueError("writable admission directory")
+            raise LeaseError("writable admission directory")
         fd = os.open("drain.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     except FileNotFoundError:
         return False
@@ -254,25 +258,36 @@ def draining():
     try:
         meta = os.fstat(fd)
         if not stat.S_ISREG(meta.st_mode) or (mount is None and meta.st_uid != 0) or meta.st_mode & 0o022:
-            raise ValueError("unsafe drain lease")
+            raise LeaseError("unsafe drain lease")
         data = os.read(fd, 4097)
     finally:
         os.close(fd)
     if len(data) > 4096:
-        raise ValueError("oversized drain lease")
+        raise LeaseError("oversized drain lease")
     lease = json.loads(data, object_pairs_hook=lease_fields)
     expiry = lease.get("expires_at") if isinstance(lease, dict) else None
     if type(expiry) not in (int, float) or not math.isfinite(expiry) or expiry < 0:
-        raise ValueError("invalid drain lease")
+        raise LeaseError("invalid drain lease")
     return expiry > time.time()
 
 
+_lease_failure = None
+
+
 def admission_closed():
+    # HTTP readiness and WebSocket admission share one synchronous check
+    # in the single worker. Recheck every time, report only transitions.
+    global _lease_failure
     try:
-        return draining()
+        closed = draining()
     except (KeyError, OSError, ValueError, OverflowError, RecursionError) as error:
-        log.error("Cannot read Talk drain lease (%s)", type(error).__name__)
+        reason = str(error) if isinstance(error, LeaseError) else type(error).__name__
+        if reason != _lease_failure:
+            log.error("Cannot read Talk drain lease (%s)", reason)
+            _lease_failure = reason
         return None
+    _lease_failure = None
+    return closed
 
 
 async def release_status(request):

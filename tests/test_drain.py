@@ -16,6 +16,20 @@ class DrainTest(unittest.IsolatedAsyncioTestCase):
         self.path = Path(tmp.name) / "drain.json"
         self.enterContext(patch.dict(os.environ, SIP_STATE=tmp.name, SIP_RELEASE_REV="a" * 40))
 
+    async def test_report_lease_failure_once_until_recovery(self):
+        with patch.object(call, "draining", side_effect=[call.LeaseError("unsafe drain lease")] * 42 +
+                          [PermissionError(), False, call.LeaseError("unsafe drain lease"), False]):
+            with self.assertLogs("server.call", level="ERROR") as events:
+                for _ in range(43):
+                    self.assertEqual((await call.release_status(None)).status_code, 503)
+                self.assertFalse(call.admission_closed())
+                self.assertIsNone(call.admission_closed())
+                self.assertFalse(call.admission_closed())
+            self.assertEqual(len(events.records), 3)
+            self.assertIn("unsafe drain lease", events.output[0])
+            self.assertIn("PermissionError", events.output[1])
+            self.assertEqual(events.output[0], events.output[2])
+
     def test_admission_mount(self):
         with patch.dict(os.environ, SIP_ADMISSION_DIR=str(self.path.parent)):
             with self.assertRaises(ValueError):
