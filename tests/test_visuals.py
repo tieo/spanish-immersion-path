@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from server.visuals import Display, command, RIG
+from server.visuals import Display, DrawingTools, command, RIG
 
 
 class VisualTest(unittest.IsolatedAsyncioTestCase):
@@ -21,29 +21,26 @@ class VisualTest(unittest.IsolatedAsyncioTestCase):
             command("show_vowels", args)
 
     async def test_tool_is_scoped_to_call_turn_and_deadline(self):
-        client, ws = Mock(voice="voice"), AsyncMock()
+        client, emit = Mock(drawing_thread="voice"), AsyncMock()
         client.proc.stdin.drain = AsyncMock()
-        display = Display(client, ws)
+        display = DrawingTools(client, emit)
         start = dict(method="turn/started", params=dict(threadId="voice", turn=dict(id="demo")))
         params = dict(threadId="voice", turnId="demo", callId="one", tool="show_mouth",
                       arguments=dict(word="accent", ipa="ˈæk.sɛnt", focus="æ"))
 
-        async def send(number=1, **change):
-            await display.event(dict(method="item/tool/call", id=42, params=dict(params, **change)), number)
+        async def send(**change):
+            await display.event(dict(method="item/tool/call", id=42, params=dict(params, **change)))
             return json.loads(client.proc.stdin.write.call_args.args[0])["result"]["success"]
 
-        await display.event(start, 1)
+        await display.event(start)
         self.assertTrue(await send())
         self.assertTrue(await send())
         self.assertFalse(await send(threadId="other"))
         self.assertFalse(await send(turnId="other"))
-        self.assertFalse(await send(2))
-        display.interrupt()
-        self.assertFalse(await send(callId="two"))
-        await display.event(start, 1)
-        with patch("server.visuals.time.monotonic", return_value=display.turn[2]+16):
+        await display.event(start)
+        with patch("server.visuals.time.monotonic", return_value=display.turn[1]+16):
             self.assertFalse(await send(callId="three"))
-        ws.send_json.assert_awaited_once()
+        emit.assert_awaited_once()
 
     def test_preview_and_upgrade_share_one_release(self):
         from types import SimpleNamespace
@@ -71,7 +68,7 @@ class VisualTest(unittest.IsolatedAsyncioTestCase):
                 ("en-US", ["My pronunciation of", " the", " word", " improve"], "u"),
                 ("es", ["Cómo se pronuncia", " perro"], "e")]:
                 ws = AsyncMock()
-                display = Display(Mock(), ws, language)
+                display = Display(ws, language)
                 for text in parts:
                     await display.transcript({"role":"user", "delta":text}, False, 1)
                 ws.send_json.assert_awaited_once()

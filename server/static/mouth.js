@@ -136,33 +136,40 @@ function mouthDiagram(plan, language, slow) {
       marker.textContent=sound;
     }
   }
+  let playback;
   function animate(sequence){
     cancelAnimationFrame(raf);
-    let at=0, elapsed=0, before=performance.now(), from=current;
+    const total=sequence.reduce((n,f)=>n+f.ms,0);
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let elapsed=reduced?total:0, before=performance.now(), paused=reduced;
     function frame(now){
       if(disposed)return;
-      const {sound,ms,index,...patch}=sequence[at];
-      if(elapsed===0)mark(sound,index??sounds.indexOf(sound));
-      elapsed+=Math.max(0,now-before)*(slow()?.55:1);
+      if(!paused)elapsed=Math.min(total,elapsed+Math.max(0,now-before)*(slow()?.55:1));
       before=now;
-      const target={...pose(sound),...patch};
-      if(sound==="r" && patch.tip===undefined)target.tip=.74+.26*Math.cos(elapsed/15);
-      if(sound==="ɾ" && patch.tip===undefined)target.tip=.45+.55*Math.sin(Math.PI*Math.min(1,elapsed/ms));
-      const t=Math.min(1,elapsed/Math.min(130,ms*.55));
-      current={};
-      for(const k of Object.keys(from))current[k]=from[k]+(target[k]-from[k])*t*t*(3-2*t);
-      draw(current,sound);
-      if(elapsed>=ms){
-        if(++at===sequence.length)return;
-        from=current;elapsed=0;
+      let local=elapsed,from=pose("ə");
+      for(const {sound,ms,index,...patch} of sequence){
+        const target={...pose(sound),...patch};
+        if(local>ms){local-=ms;from=target;continue}
+        if(!reduced && sound==="r" && patch.tip===undefined)target.tip=.74+.26*Math.cos(local/15);
+        if(sound==="ɾ" && patch.tip===undefined)target.tip=.45+.55*Math.sin(Math.PI*local/ms);
+        const t=Math.min(1,local/(plan.frames?Math.min(130,ms*.55):ms));
+        current={};
+        for(const k of Object.keys(from))current[k]=from[k]+(target[k]-from[k])*t*t*(3-2*t);
+        mark(sound,index??sounds.indexOf(sound));
+        draw(current,sound);
+        break;
       }
-      raf=requestAnimationFrame(frame);
+      if(!paused && elapsed<total)raf=requestAnimationFrame(frame);
     }
-    if(matchMedia("(prefers-reduced-motion: reduce)").matches){
-      const last=sequence.at(-1), {sound,ms,index,...patch}=last;
-      current={...pose(sound),...patch};
-      mark(sound,index??sounds.indexOf(sound));draw(current,sound);
-    }else frame(before);
+    playback=(action,ms)=>{
+      if(disposed||reduced)return;
+      cancelAnimationFrame(raf);
+      if(action==="seek")elapsed=Math.min(total,ms);
+      paused=action==="pause"||action==="seek";
+      before=performance.now();
+      frame(before);
+    };
+    frame(before);
   }
   const ipa=$(".bipa");
   ipa.append("/");
@@ -190,7 +197,7 @@ function mouthDiagram(plan, language, slow) {
   marker.className="vowelTarget";$(".plot").append(marker);
   // Keep the focus still during the explanation. One motion from rest
   // illustrates the target. Custom demonstrations supply their own timing.
-  const demo=[{sound:plan.focus,ms:520}];
+  const demo=[{sound:plan.focus,ms:1200}];
   let pending=plan.view==="mouth";
   const start=()=>{
     if(!pending)return;
@@ -200,5 +207,8 @@ function mouthDiagram(plan, language, slow) {
   };
   mark(plan.focus,sounds.indexOf(plan.focus));
   draw(current,plan.focus);
-  return {root,start,stop(){disposed=true;cancelAnimationFrame(raf)}};
+  return {root,start,control(action,ms){
+    if(action==="replay" && !disposed){pending=plan.view==="mouth";start()}
+    else playback?.(action,ms);
+  },stop(){disposed=true;cancelAnimationFrame(raf)}};
 }

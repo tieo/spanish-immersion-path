@@ -41,8 +41,17 @@ talk:
     utterance: save both speakers by call, language and time
     interruption: retain partial text until the final transcript replaces it
     audio: no recordings retained
-  feedback_request: model one word from the learner's turn and give one short cue
+  feedback_request: respond to the attempt, acknowledge uncertainty, give physical guidance when asked
   diagnosis: only attribute a mistake to the learner after acoustic confirmation
+  canvas:
+    purpose: show whatever the session is explaining during speech
+    content: draw and update named shapes, paths and labels, or use a specialized illustration
+    time: animate movement, rotation, scaling and opacity, zoom, pause, seek, resume or replay
+    conversation: keep the current scene across interruptions, let the session replace or clear it
+    pacing: slow down replays the scene at reduced speed, normal restores speed
+    independence: speech continues if drawing is slow or unavailable
+    feedback: show a confirmed contrast beside its matching exercise only, keep unrelated results in history
+    controls: hands free, no view selection
   pronunciation_tools:
     scope: previews of target sounds during a call, never measurements of the learner
     default: automatically show a named target and its IPA with one mouth movement, including stress marks
@@ -52,6 +61,6 @@ talk:
     speech: one short physical cue or direct answer, then wait for the learner
     transcript: expand or collapse the spoken explanation
     slow_down: change animation speed as well as speech
-    speech_or_stop: discard previous animation and pending tool replies
+    speech_or_stop: retain the illustration through speech, discard pending tool replies on interruption
     missing_or_invalid: continue the voice conversation and transcript
     other_inputs: native controls and scrolling, no microphone actions

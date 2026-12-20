@@ -20,9 +20,12 @@ test("hands free cue, timed movements, interruption and phone layout", async () 
     const plan = {word:"accent",ipa:"ˈæk.sɛnt",focus:"æ",view:"mouth"};
     await mount(plan);
     const rest = await tongue();
-    await page.clock.runFor(250);
+    await page.clock.runFor(300);
+    const midway = await tongue();
+    assert.notEqual(midway,rest);
+    await page.clock.runFor(1000);
     const first = await tongue();
-    assert.notEqual(first,rest);
+    assert.notEqual(first,midway);
     await page.clock.runFor(600);
     assert.equal(await tongue(),first);
     assert.equal(await page.locator(".bmouth button").count(),0);
@@ -44,7 +47,9 @@ test("hands free cue, timed movements, interruption and phone layout", async () 
     await mount(plan);
     await page.clock.runFor(140);
     assert.notEqual(await tongue(),first);
-    await page.clock.runFor(250);
+    await page.clock.runFor(1300);
+    assert.notEqual(await tongue(),first);
+    await page.clock.runFor(1000);
     assert.equal(await tongue(),first);
     for(const width of [320,390,1100,1680]){
       await page.setViewportSize({width,height:844});

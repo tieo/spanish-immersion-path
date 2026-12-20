@@ -10,6 +10,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
       const page = await browser.newPage({viewport: {width: 390, height: 844}});
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
+      let peer;
       let offers = 0, loads = 0, started = false;
       const src = file => fs.readFileSync("server/static/" + file, "utf8");
       const bundle = src("mouth.js") + "\n" + src("talk.js");
@@ -50,6 +51,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
         ws.send(JSON.stringify({history: [], revision: started && !["current", "missing"].includes(mode) ?
           "bbbbbbbbbbbbbbbb" : "aaaaaaaaaaaaaaaa"}));
         ws.onMessage(m => {
+          peer = ws;
           if (m.startsWith("{") && JSON.parse(m).sdp) {
             offers++;
             ws.send(JSON.stringify({visual: {word: "accent", ipa: "ˈæk.sɛnt", focus: "æ", view: "mouth"}, turn: 0}));
@@ -69,6 +71,38 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
         await page.waitForSelector(".bmouth", {timeout: 3000});
         assert.match(await page.locator(".dbstage").innerText(), /Coach speaking[\s\S]*æ/);
         assert.equal(await page.locator(".dbline").isVisible(), false);
+        await page.evaluate(() => {
+          dc.onopen();
+          window.emit = msg => dc.onmessage({data: JSON.stringify(msg)});
+          emit({type:"turn.created",turn:{role:"user"}});
+        });
+        assert.equal(await page.locator(".bmouth").count(),1);
+        await page.evaluate(() => {
+          emit({type:"turn.done",turn:{role:"user",start_ms:0,end_ms:100}});
+          emit({type:"output_transcript.added",item:{text:"Accent."}});
+        });
+        const correction = {phrase:"accent",heard:"/ɛ/",target:"/æ/",cue:"Open wider."};
+        peer.send(JSON.stringify({turn:1,checked:true,correction}));
+        await page.waitForSelector(".dbpair",{timeout:2000});
+        assert.match(await page.locator(".dbpair").innerText(),/ɛ[\s\S]*æ/);
+        assert.equal(await page.locator(".bmouth").isVisible(),true);
+        await page.click("[data-action=speed]");
+        await page.getByText("Normal speed").waitFor();
+        await page.click("[data-action=retry]");
+        assert.equal(await page.locator(".dbpair").count(),0);
+        await page.click("[data-action=mute]");
+        assert.equal(await page.locator(".bmouth").isVisible(),true);
+        await page.click("[data-action=mute]");
+        await page.evaluate(() => emit({type:"turn.created",turn:{role:"user"}}));
+        peer.send(JSON.stringify({turn:1,checked:true,correction}));
+        peer.send(JSON.stringify({turn:2,visual:{view:"canvas",title:"Orbit",
+          items:[["planet","circle",100,80,10,"blue"]]}}));
+        await page.waitForSelector(".liveScene",{timeout:2000});
+        await page.evaluate(()=>emit({type:"turn.done",turn:{role:"user",start_ms:0,end_ms:100}}));
+        peer.send(JSON.stringify({turn:2,checked:true,correction}));
+        peer.send(JSON.stringify({turn:2,control:["pause"]}));
+        await page.click("[data-action=speed]");
+        assert.equal(await page.locator(".dbpair").count(),0);
       }
       assert.equal(offers, mode === "cancel" ? 0 : 1);
       assert.equal(await page.evaluate(() => calls), offers);

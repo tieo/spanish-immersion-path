@@ -57,3 +57,8 @@
 #duet .bipa span{color:var(--text)}
 #duet .bipa span[data-active=true]{color:var(--mint);font-weight:650}
 #duet .vowels .point[data-active=true]{color:var(--ink)}
+#duet .liveScene{width:min(100%,480px);display:block;margin:10px auto}
+#duet .liveScene text{font:500 16px system-ui,sans-serif}
+#duet .liveScene *{transform-box:fill-box;transform-origin:center}
+#duet .dbstage:has(.liveScene) .dbwave{display:none}
+#duet .dbfeedback{max-width:100%;width:min(100%,360px)}

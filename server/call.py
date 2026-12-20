@@ -21,7 +21,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Respon
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
-from . import coach, reports, visuals
+from . import canvas, coach, reports, visuals
 
 if os.environ.get("SIP_ENVIRONMENT"):
     reports.init()
@@ -78,14 +78,12 @@ class Sounds:
                 raise ValueError("unknown exercise")
 
 
-async def monitor(client, db, language, display=None, number=None):
+async def monitor(client, db, language, board=None):
     # Both speakers can be mid-turn during an interruption. Persist each piece
     # before the next await, so even abrupt hangups leave a readable partial.
     pending = {}
     while True:
         event = await client.read()
-        if display:
-            await display.event(event, number())
         method = event.get("method")
         if method == "thread/realtime/closed":
             return
@@ -97,6 +95,8 @@ async def monitor(client, db, language, display=None, number=None):
             continue
         final = method.endswith("/done")
         text = part["text" if final else "delta"]
+        if board and final and speaker == "assistant" and text:
+            board.recent = board.recent[-5:] + [{"assistant": text[-800:]}]
         if not text:
             if final:
                 pending.pop(speaker, None)
@@ -144,40 +144,72 @@ async def converse(ws, sounds, language, offer):
                 log.error("Pronunciation check failed (%s)", type(error).__name__)
                 await ws.send_json({"unavailable": True, "turn": number})
                 return
-            if number != last:
-                sounds.check_status(client.voice, number, "superseded")
-                return
             sounds.check_status(client.voice, number, "correction" if result else "no confirmed contrast")
             if not result:
                 await ws.send_json({"turn": number, "checked": True})
             else:
                 sounds.record(language, result)
-                # The learner may already be speaking again when the second
-                # listener finishes. Only update history, never queue more audio.
-                await ws.send_json({"turn": number, "checked": True, "history": sounds.history(language)})
+                message = {"turn": number, "checked": True, "history": sounds.history(language)}
+                # General explanations keep their whole canvas. Only a
+                # comparison for the active exercise belongs beside it.
+                target = (board.scene or {}).get("word")
+                if selected and focus and not board.scene:
+                    target = focus[0]["phrase"]
+                if number == last and target and result["phrase"].strip().casefold() == target.casefold():
+                    message["correction"] = result
+                await ws.send_json(message)
+
+        # A quick retry must not starve the listener. Bound the backlog to
+        # the newest waiting sample and never play a delayed second response.
+        queue = asyncio.Queue(maxsize=1)
+
+        def drop_waiting():
+            if not queue.empty():
+                number, _ = queue.get_nowait()
+                sounds.check_status(client.voice, number, "superseded")
+
+        async def listen():
+            while True:
+                number, pcm = await queue.get()
+                await check(number, pcm)
+                del pcm
 
         async with asyncio.TaskGroup() as group:
-            display = visuals.Display(client, ws, language)
-            reader = group.create_task(monitor(client, sounds.db, language, display, lambda: last))
-            pending = None
+            board = canvas.Board(ws, group, language)
+            display = visuals.Display(ws, language, board)
+            reader = group.create_task(monitor(client, sounds.db, language, board))
+            listener = group.create_task(listen())
+            submitted = 0
             while True:
                 incoming = group.create_task(ws.receive())
                 done, _ = await asyncio.wait([incoming, reader], return_when=asyncio.FIRST_COMPLETED)
                 if reader in done or incoming.result()["type"] == "websocket.disconnect":
                     incoming.cancel()
                     reader.cancel()
-                    if pending:
-                        pending.cancel()
+                    board.interrupt()
+                    drop_waiting()
+                    listener.cancel()
                     return
                 message = incoming.result()
                 pcm = message.get("bytes")
                 if pcm is not None:
                     if not 3200 <= len(pcm) <= 640000 or len(pcm) % 2:
                         raise ValueError("bad audio")
-                    if not last or pending is not None:
+                    if not last or submitted == last:
                         raise ValueError("unexpected speech sample")
                     sounds.check_status(client.voice, last, "checking", len(pcm) // 32)
-                    pending = group.create_task(check(last, pcm))
+                    submitted = last
+                    drop_waiting()
+                    queue.put_nowait((last, pcm))
+                elif message["text"].startswith("{") and len(message["text"]) <= 16000:
+                    # Use the same ordered channel as onset and mute. The server
+                    # transcript arrives independently and can lag by a turn.
+                    part = json.loads(message["text"])
+                    key = "text" if "text" in part else "delta"
+                    if not isinstance(part.get(key), str) or len(part[key]) > 1200:
+                        raise ValueError("invalid drawing input")
+                    if last and part.get("turn") == last and board.accepting:
+                        await display.transcript({"role": "user", key: part[key]}, key == "text", last)
                 elif message["text"] in ("slow", "normal"):
                     await client.cue("Repeat your last phrase slowly, then keep speaking slowly."
                                      if message["text"] == "slow" else "Resume normal speaking speed.")
@@ -185,12 +217,12 @@ async def converse(ws, sounds, language, offer):
                     display.interrupt()
                     if message["text"] == "onset":
                         last += 1
+                        board.prepare(last)
                         sounds.check_status(client.voice, last, "no audio received")
-                    if pending:
-                        pending.cancel()
-                        pending = None
-                    if message["text"] == "retry":
-                        await client.cue("Pause for the learner to repeat the previous phrase now.")
+                    else:
+                        drop_waiting()
+                        listener.cancel()
+                        listener = group.create_task(listen())
                 else:
                     raise ValueError("unknown control")
 

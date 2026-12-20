@@ -11,16 +11,21 @@ from functools import lru_cache
 
 log = logging.getLogger(__name__)
 
-DIRECTOR = """You control a pronunciation diagram during a live conversation.
-For a pronunciation request call show_mouth immediately for the target word in the
-practice language. For a vowel chart or vowel comparison use show_vowels.
-Never infer how the learner pronounced it from spelling or make a diagnosis.
-Use only these drawing tools. No workspace, external actions or other tools.
-Use broad IPA with stress and syllable dots. Use English ɹ and Spanish ɾ vs r.
-For a demonstration use
-the built-in sequence by default. For specific movements use timed frames,
-each starting from its IPA sound with optional independent articulator overrides.
-One frame holds a pose. End after drawing, without a written explanation."""
+FORMAT = """["draw","accessible title",item,...] replaces the board. ["edit",item,...] adds or replaces by id.
+["remove","id",...] deletes objects. ["clear"] clears. ["keep"] leaves the board alone.
+["zoom",cx,cy,factor] focuses on a point at 1 to 5 times magnification. Reset with ["zoom",180,140,1].
+Use a colored path with an arrowhead or ring to point at or highlight an object.
+["pause"], ["resume"], ["replay"], ["seek",milliseconds] control the current animation.
+An item is one array. Coordinates are absolute, origin top left. Text centered, 16px.
+[id,"circle",cx,cy,radius,color]
+[id,"rect",left,top,width,height,color]
+[id,"path","SVG path data",color] stroked, no fill. Use curves or arrowheads as needed.
+[id,"text",x,y,"short label",color]
+Colors: mint, gold, ink, blue, pink, dim, dark. For motion append one more field to
+any item: an array of keyframes [milliseconds,dx,dy,optional rotation degrees,optional scale,
+optional opacity]. Transforms relative to original center, start at rest. Use smooth
+slow movements over 2 to 6 seconds, ending in a useful still. Maximum 20 seconds.
+"""
 RIG = {
     "jaw": "closed to open", "front": "back to front tongue body",
     "height": "low to high tongue body", "tip": "low to palate contact",
@@ -46,7 +51,10 @@ def tool(name, description, **extra):
                             "properties": {**BASE, **extra}, "additionalProperties": False}}
 
 
-TOOLS = [tool("show_mouth", "Animate a pronunciation or pose the mouth explicitly.",
+TOOLS = [{"type": "function", "name": "draw_scene", "description": "Draw or control the shared scene.",
+          "inputSchema": {"type": "object", "required": ["command"], "additionalProperties": False,
+                          "properties": {"command": {"type": "string", "maxLength": 16000}}}},
+         tool("show_mouth", "Animate a pronunciation or pose the mouth explicitly.",
               frames={"type": "array", "items": FRAME, "minItems": 1, "maxItems": 48}),
          tool("show_vowels", "Plot the target vowel against familiar reference words.")]
 SOUNDS = "iyɪʏʊueøɘɵɤoəɛœɜɞʌɔæɐaɶɑɒɨʉɯɚɝpbtdʈɖcɟkɡgqɢʔmɱnɳɲŋɴʙrʀɾɽɸβfvθðszʃʒʂʐçʝxɣχʁħʕhɦɬɮʋɹɻjɰlɭʎʟwɥɫ"
@@ -92,7 +100,6 @@ REQUEST = re.compile(
     r"\b(?:pronounce|pronouncing|pronunciation of|way i say|how i say|how (?:do|should) i say|"
     r"pronuncia|pronuncio|pronunciar|pronunciación de|cómo digo|how do you say|i pronounced)\s+"
     r"(?:(?:the word|la palabra)\s+)?[“\"‘']?([^\W\d_]+)", re.I)
-FEEDBACK = re.compile(r"\b(pronounc\w*|pronuncia\w*|pronunciación|way i say|how i say)\b", re.I)
 VOWELS = SOUNDS[:SOUNDS.index("p")]
 
 
@@ -128,33 +135,25 @@ def reference(language, word):
 
 
 class Display:
-    def __init__(self, client, ws, language="en-US"):
+    def __init__(self, ws, language="en-US", board=None):
+        self.board = board
         self.language = language
-        self.client, self.ws = client, ws
-        self.sent = set()
+        self.ws = ws
         self.interrupt()
 
     def interrupt(self):
-        self.turn = None
+        if self.board:
+            self.board.interrupt()
         self.text = ""
-        self.response = ""
         self.shown = None
 
     async def transcript(self, part, final, number):
         if not number:
             return
-        if part["role"] == "user":
-            self.text = (part["text"] if final else self.text + part["delta"])[-512:]
-            match = REQUEST.search(self.text)
-        elif part["role"] == "assistant" and not self.shown and FEEDBACK.search(self.text):
-            # For an open pronunciation question the coach models a word first.
-            # Only show it if the learner actually said it.
-            self.response = (part["text"] if final else self.response + part["delta"])[:96]
-            match = re.match(r'^\s*[“"]?([^\W\d_]+)[”"]?[.,:!?]', self.response)
-            if match and match[1].casefold() not in re.findall(r"[^\W\d_]+", self.text.casefold()):
-                return
-        else:
-            return
+        self.text = (part["text"] if final else self.text + part["delta"])[-1200:]
+        if self.board and final:
+            await self.board.request(part["text"], number)
+        match = REQUEST.search(self.text)
         if not match:
             return
         word = match[1].casefold()
@@ -165,34 +164,45 @@ class Display:
         if visual:
             async with asyncio.timeout(2):
                 await self.ws.send_json({"visual": visual, "turn": number})
+            if self.board:
+                self.board.scene = visual
             self.shown = word
 
-    async def event(self, event, number):
+
+class DrawingTools:
+    def __init__(self, client, emit):
+        self.client = client
+        self.emit = emit
+        self.sent = set()
+        self.turn = None
+
+    async def event(self, event):
         method = event.get("method")
         p = event.get("params", {})
-        if method in ("thread/realtime/transcript/delta", "thread/realtime/transcript/done"):
-            try:
-                await self.transcript(p, method.endswith("/done"), number)
-            except TimeoutError:
-                log.error("Reference diagram delivery timed out")
-        if method == "turn/started" and p["threadId"] == self.client.voice:
-            self.turn = (p["turn"]["id"], number, time.monotonic())
+        if method == "turn/started" and p["threadId"] == self.client.drawing_thread:
+            self.turn = (p["turn"]["id"], time.monotonic())
             self.sent.clear()
         if method != "item/tool/call":
             return
         ok, message = False, "Expired demonstration. Stop."
-        if (self.turn and p["threadId"] == self.client.voice and
-                self.turn[:2] == (p["turnId"], number) and time.monotonic() - self.turn[2] < 15):
+        if (self.turn and p["threadId"] == self.client.drawing_thread and
+                self.turn[0] == p["turnId"] and time.monotonic() - self.turn[1] < 15):
             try:
-                visual = command(p["tool"], p["arguments"])
                 if p["callId"] not in self.sent:
                     async with asyncio.timeout(2):
-                        await self.ws.send_json({"visual": visual, "turn": number})
+                        if p["tool"] == "draw_scene":
+                            args = p["arguments"]
+                            raw = args.get("command") if isinstance(args, dict) else None
+                            if not isinstance(raw, str) or len(raw) > 16000:
+                                raise ValueError("invalid command")
+                            await self.emit(json.loads(raw))
+                        else:
+                            await self.emit(["illustration", p["tool"], p["arguments"]])
                     self.sent.add(p["callId"])
                 ok, message = True, "Sent to the display."
-            except (ValueError, TimeoutError) as error:
+            except (ValueError, TimeoutError, RecursionError) as error:
                 message = str(error) or "Display timed out"
-                log.error("Pronunciation display failed (%s)", message)
+                log.error("Live display failed (%s)", message)
         result = {"success": ok, "contentItems": [{"type": "inputText", "text": message}]}
         self.client.proc.stdin.write(json.dumps({"id": event["id"], "result": result}).encode() + b"\n")
         await self.client.proc.stdin.drain()

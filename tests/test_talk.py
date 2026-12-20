@@ -150,4 +150,61 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
         self.assertEqual(sounds.history("en-US")[0]["phrase"], "accent")
         self.assertTrue(ws.send_json.await_args.args[0]["checked"])
+        self.assertNotIn("correction", ws.send_json.await_args.args[0])
+        client.cue.assert_not_awaited()
+
+    async def test_quick_retry_finishes_active_check_and_only_shows_latest(self):
+        import asyncio
+        from contextlib import asynccontextmanager
+        from unittest.mock import AsyncMock, patch
+        from server.call import converse
+
+        client = AsyncMock(voice="retry")
+        client.read.side_effect = asyncio.Event().wait
+        ws = AsyncMock()
+        ws.receive_text.return_value = "ready"
+        incoming = asyncio.Queue()
+        ws.receive.side_effect = incoming.get
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        received = []
+        third = asyncio.Event()
+
+        def attempt(n):
+            incoming.put_nowait({"type":"websocket.receive", "text":"onset"})
+            incoming.put_nowait({"type":"websocket.receive", "bytes":bytes([n])*6400})
+
+        @asynccontextmanager
+        async def session():
+            yield client
+
+        async def judge(language, pcm, context):
+            if pcm[0] == 1:
+                attempt(2)
+                attempt(3)
+                await third.wait()
+            return dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
+
+        async def sent(message):
+            if message.get("checked"):
+                received.append(message)
+                if message["turn"] == 3:
+                    incoming.put_nowait({"type":"websocket.disconnect"})
+
+        async def prepare(board, turn, *args):
+            board.scene = {"word": "accent"}
+        async def receive():
+            if sounds.db.execute("select 1 from pronunciation_checks where turn=3 and status='checking'").fetchone():
+                third.set()
+            return await incoming.get()
+
+        ws.receive.side_effect = receive
+
+        ws.send_json.side_effect = sent
+        attempt(1)
+        with patch.object(coach, "session", session), patch.object(coach, "judge", judge), \
+                patch("server.canvas.Board.run", prepare):
+            await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
+        self.assertEqual([(m["turn"], "correction" in m) for m in received], [(1,False),(3,True)])
+        self.assertEqual(sounds.history("en-US")[0]["occurrences"], 2)
         client.cue.assert_not_awaited()

@@ -50,7 +50,7 @@ function talkCard(root, fallback, resume) {
       details.open=!!expanded;
       line.before(c.diagram.root,details);
       details.append(summary,line);
-      if(item)details.append(root.querySelector(".dbfeedback"));
+      if(item)details.before(root.querySelector(".dbfeedback"));
       line.textContent=c.caption||"";
     }
     root.querySelectorAll("[data-voice]").forEach(b=>b.onclick=()=>{dispose();startTalk(b.dataset.voice)});
@@ -113,15 +113,22 @@ function talkCard(root, fallback, resume) {
         }
         if (msg.answer && c) await c.pc.setRemoteDescription({type:"answer",sdp:msg.answer});
         if (socket !== ws) return;
+        if (msg.control && c && c.turn===msg.turn && !c.muted) {
+          if(msg.control[0]==="clear"){c.diagram?.stop();c.diagram=null}
+          else c.diagram?.control(...msg.control);
+        }
         if (msg.visual && c && c.turn===msg.turn && !c.muted) {
           try {
-            const next=mouthDiagram(msg.visual,language,()=>c.slow);
+            if(msg.edit && c.diagram?.update){c.diagram.update(msg.visual);return}
+            const next=msg.visual.view==="canvas" ? sceneDiagram(msg.visual,()=>c.slow)
+              : mouthDiagram(msg.visual,language,()=>c.slow);
             c.diagram?.stop();
             c.diagram=next;
-            if (c.spoken) next.start();
-          } catch { report("voice","Pronunciation diagram unavailable"); }
+            c.correction=null;
+            if (c.spoken || next.update) next.start();
+          } catch { report("voice","Diagram unavailable"); }
         }
-        if (msg.correction && c && msg.turn===c.turn && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
+        if (msg.correction && c && msg.turn===c.turn && !c.diagram?.update && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
         if (msg.turn===c?.turn && msg.checked && c) c.unavailable=false;
         if (msg.unavailable && c && msg.turn===c.turn) c.unavailable=true;
         draw();
@@ -133,12 +140,15 @@ function talkCard(root, fallback, resume) {
     if (call!==c) return;
     if ((msg.type==="input_transcript.added" || (msg.type==="turn.created" && msg.turn?.role==="user")) && !c.muted) {
       if (!c.talking) {
-        c.diagram?.stop(); c.diagram=null;
-        c.spoken=false;
+        c.spoken=false; c.words="";
         c.turn++;
         socket.send("onset");
         c.audio.muted=false;
         c.talking=true; c.caption=""; c.correction=null; scene="listening"; draw();
+      }
+      if(msg.type==="input_transcript.added" && msg.item?.text){
+        c.words=(c.words+msg.item.text).slice(-1200);
+        socket.send(JSON.stringify({turn:c.turn,delta:msg.item.text.slice(-1200)}));
       }
     } else if (msg.type==="output_transcript.added") {
       c.spoken=true;
@@ -150,6 +160,7 @@ function talkCard(root, fallback, resume) {
       if (msg.turn.role==="user") {
         if (!c.talking || c.muted) return;
         c.talking=false;
+        socket.send(JSON.stringify({turn:c.turn,text:(msg.turn.transcript||c.words).slice(-1200)}));
         // Transcript events travel separately from the audio. Keep the
         // entire buffered turn, including its onset during signalling delays.
         const duration=msg.turn.end_ms-msg.turn.start_ms;
@@ -270,14 +281,120 @@ function talkCard(root, fallback, resume) {
     if(key==="mute" && c){
       c.muted=!c.muted; c.blocks=[]; c.overflow=false; c.talking=false;
       c.stream.getAudioTracks()[0].enabled=!c.muted;
-      if(c.muted){c.diagram?.stop();c.diagram=null;socket.send("mute")}
+      if(c.muted)socket.send("mute")
     }
-    if(key==="speed" && c){c.slow=!c.slow; socket.send(c.slow?"slow":"normal")}
-    if(key==="retry" && c){c.diagram?.stop();c.diagram=null;socket.send("retry");c.audio.muted=true;c.correction=null;c.caption="";scene="retry"}
+    if(key==="speed" && c){c.slow=!c.slow; if(c.slow)c.diagram?.control("replay"); socket.send(c.slow?"slow":"normal")}
+    if(key==="retry" && c){c.diagram?.control("replay");socket.send("retry");c.audio.muted=true;c.correction=null;c.caption="";scene="retry"}
     draw();
   };
   window.addEventListener("pagehide",dispose);
   draw();open();
   if(resume)start(resume.practice);
   return dispose;
+}
+
+// The session supplies geometry and keyframes only. Each object owns its
+// timeline so a streamed addition cannot restart a movement in progress.
+function sceneDiagram(plan, slow) {
+  const ns="http://www.w3.org/2000/svg";
+  const root=document.createElementNS(ns,"svg");
+  root.classList.add("liveScene");
+  root.setAttribute("viewBox","0 0 360 280");
+  root.setAttribute("role","img");
+  const colors={mint:"#69dfbb",gold:"#ffbf78",ink:"#e6e8ef",blue:"#85acff",
+    pink:"#ff929c",dim:"#657492",dark:"#171a23"};
+  const attrs={circle:["cx","cy","r"],rect:["x","y","width","height"],
+    text:["x","y"],path:["d"]};
+  const objects=new Map();
+  let raf, previous, paused=false, disposed=false, started=false;
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function make(item) {
+    const [id,kind,...fields]=item;
+    const keys=Array.isArray(fields.at(-1))?fields.pop():[];
+    const color=colors[fields.pop()];
+    const node=document.createElementNS(ns,kind);
+    attrs[kind].forEach((name,i)=>node.setAttribute(name,fields[i]));
+    node.setAttribute("fill",kind==="path"?"none":color);
+    if(kind==="text"){
+      node.textContent=fields[2];
+      node.setAttribute("text-anchor","middle");
+      node.setAttribute("dominant-baseline","central");
+    }else if(kind==="path"){
+      node.setAttribute("stroke",color);
+      node.setAttribute("stroke-width","2.5");
+      node.setAttribute("stroke-linecap","round");
+      node.setAttribute("stroke-linejoin","round");
+    }else if(kind==="rect")node.setAttribute("rx",5);
+    const frames=keys.map(([ms,x,y,a=0,s=1,o=1])=>[ms,x,y,a,s,o]);
+    if(frames[0]?.[0]!==0)frames.unshift([0,0,0,0,1,1]);
+    return {node,frames,time:0,duration:frames.at(-1)[0],key:JSON.stringify(item)};
+  }
+  function paint(obj) {
+    const {node,frames,time}=obj;
+    const i=frames.findIndex(f=>f[0]>=time);
+    const b=frames[i], a=frames[Math.max(0,i-1)];
+    const t=i?(time-a[0])/(b[0]-a[0]):1;
+    const [,x,y,angle,size,opacity]=b.map((v,j)=>a[j]+(v-a[j])*t);
+    node.setAttribute("transform","translate("+x+" "+y+") rotate("+angle+") scale("+size+")");
+    node.setAttribute("opacity",opacity);
+  }
+  function frame(now) {
+    raf=null;
+    if(disposed)return;
+    const dt=Math.max(0,now-previous)*(slow()?.5:1);
+    previous=now;
+    let active=false;
+    for(const obj of objects.values()){
+      if(obj.time>=obj.duration)continue;
+      obj.time=Math.min(obj.duration,obj.time+dt);
+      paint(obj);
+      active ||= obj.time<obj.duration;
+    }
+    if(active)raf=requestAnimationFrame(frame);
+  }
+  function play(){
+    if(!started||disposed||paused||reduced){
+      cancelAnimationFrame(raf);raf=null;return;
+    }
+    if(raf!=null)return;
+    previous=performance.now();
+    raf=requestAnimationFrame(frame);
+  }
+  function update(scene){
+    root.setAttribute("aria-label",scene.title);
+    const [x,y,z]=scene.camera||[180,140,1];
+    root.setAttribute("viewBox",[x-180/z,y-140/z,360/z,280/z].join(" "));
+    const keep=new Set();
+    for(const item of scene.items){
+      const id=item[0];
+      keep.add(id);
+      let obj=objects.get(id);
+      if(obj?.key!==JSON.stringify(item)){
+        obj?.node.remove();
+        obj=make(item);
+        objects.set(id,obj);
+        if(reduced)obj.time=obj.duration;
+        paint(obj);
+      }
+      root.append(obj.node);
+    }
+    for(const [id,obj] of objects)if(!keep.has(id)){
+      obj.node.remove();objects.delete(id);
+    }
+    play();
+  }
+  function control(action,ms){
+    if(action==="pause"||action==="seek")paused=true;
+    if(action==="resume"||action==="replay")paused=false;
+    if(action==="seek"||action==="replay"){
+      for(const obj of objects.values()){
+        obj.time=reduced?obj.duration:Math.min(obj.duration,ms??0);
+        paint(obj);
+      }
+    }
+    play();
+  }
+  update(plan);
+  return {root,update,control,start(){if(!started){started=true;play()}},
+    stop(){disposed=true;cancelAnimationFrame(raf)}};
 }

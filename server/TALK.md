@@ -43,14 +43,32 @@ A completed check records the model acknowledged by the analysis thread.
 This identifies the separate listener. The live WebRTC session returns no
 model identity. A practice suggestion is not evidence of a detected error.
 
-For automatic diagrams, set SIP_IPA_EN and SIP_IPA_ES to local copies of
-the en_US and es_ES tab-separated word lists from
-[ipa-dict](https://github.com/open-dict-data/ipa-dict). The worker looks
-up the word as it arrives in the transcript. The first dictionary reading
-provides a reference pronunciation. An unsupported spelling or symbol
-leaves the conversation running. The coach can request a chart or timed
-demonstration by voice. The independent acoustic check updates history
-without starting a second reply.
+## Live illustrations
+
+Speech travels directly over WebRTC. Codex forwards delegated answers to
+the realtime session. A second ephemeral Astra thread prepares during
+speech and gets the completed question, recent dialogue and current scene.
+Its output is a stream of data commands. The server validates each complete
+object before sending it. The browser builds SVG nodes and animates each
+object on its own clock. Editing one object preserves the other timelines.
+The illustration and voice can overlap. They have no shared word timestamps.
+
+Each onset invalidates pending drawing work. The ordered browser socket
+carries transcript fragments with their turn number so delayed server
+transcripts cannot start a picture for the next turn. The current drawing
+stays until replaced or cleared. Mute, retry and hangup cancel pending work.
+The session can draw, edit, point, zoom, pause, seek, resume, replay or
+clear a scene. Slow down replays the motion at reduced speed and requests
+slower speech. Reduced motion uses the final pose.
+
+For automatic speech references set SIP_IPA_EN and SIP_IPA_ES to local
+copies of the en_US and es_ES tab-separated word lists from
+[ipa-dict](https://github.com/open-dict-data/ipa-dict). A named word can
+appear before the learner finishes speaking. Its first dictionary reading
+is a reference. The separate acoustic listener returns a confirmed contrast
+to history and the current matching exercise without a second reply. A quick
+retry leaves the active check running and replaces any queued sample.
+Late results go to history only.
 
 ## Preview releases
 
