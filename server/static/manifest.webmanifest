@@ -1,6 +1,6 @@
 {
-  "name": "Spanish immersion",
-  "short_name": "Español",
+  "name": "Immersion",
+  "short_name": "Immersion",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
