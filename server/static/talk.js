@@ -79,7 +79,8 @@ function talkCard(root, fallback) {
         if (msg.answer && c) await c.pc.setRemoteDescription({type:"answer",sdp:msg.answer});
         if (socket !== ws) return;
         if (msg.correction && c && msg.turn===c.turn && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
-        if (msg.unavailable && c) c.unavailable=true;
+        if (msg.turn===c?.turn && msg.checked && c) c.unavailable=false;
+        if (msg.unavailable && c && msg.turn===c.turn) c.unavailable=true;
         draw();
       } catch { if(socket===ws) fail("Invalid voice response"); }
     };
@@ -102,15 +103,15 @@ function talkCard(root, fallback) {
       if (msg.turn.role==="user") {
         if (!c.talking || c.muted) return;
         c.talking=false;
-        // Allow for the media clock starting before the channel opens. Never
-        // submit the tail of a long utterance as a complete pronunciation.
+        // Transcript events travel separately from the audio. Keep the
+        // entire buffered turn, including its onset during signalling delays.
         const duration=msg.turn.end_ms-msg.turn.start_ms;
-        const count=Math.ceil(duration/100)+12;
-        if (!(duration>0) || count>200 || c.blocks.length*100+300<duration) {
+        const pieces=c.blocks.splice(0);
+        const overflow=c.overflow;
+        c.overflow=false;
+        if (overflow || !(duration>0) || pieces.length*100+300<duration) {
           c.unavailable=true;draw();return;
         }
-        const pieces=c.blocks.slice(-count);
-        c.blocks=[];
         if (pieces.length && socket.readyState===1) socket.send(new Blob(pieces));
       } else if (!c.talking) {scene=c.correction?"retry":"listening";draw();}
     } else if (msg.type==="error") fail("Voice channel error");
@@ -134,7 +135,17 @@ function talkCard(root, fallback) {
       tap.port.onmessage=e=>{
         if(call!==c || c.muted || !c.connected)return;
         c.blocks.push(e.data);
-        if(c.blocks.length>200) c.blocks.shift();
+        // Keep five seconds of pre-roll across transcript delays. A quiet
+        // boundary can retire earlier idle audio before the buffer fills.
+        if (!c.talking && c.blocks.length>50) {
+          const i=c.blocks.length-50;
+          if (c.blocks[i].every(x=>Math.abs(x)<160)
+              && c.blocks[i-1].every(x=>Math.abs(x)<160)) {
+            c.blocks.splice(0,i);
+            c.overflow=false;
+          }
+        }
+        if (c.blocks.length>200) {c.overflow=true;c.blocks.shift()}
       };
       const meter=ctx.createAnalyser();
       mic.connect(meter);
@@ -160,7 +171,7 @@ function talkCard(root, fallback) {
         else if(pc.connectionState==="connected"&&c.connected)clearTimeout(c.watch);
       };
       const dc=pc.createDataChannel("oai-events");
-      dc.onopen=()=>{if(call===c){clearTimeout(c.watch);c.connected=true;scene="listening";draw()}};
+      dc.onopen=()=>{if(call===c){clearTimeout(c.watch);c.connected=true;ws.send("ready");scene="listening";draw()}};
       dc.onclose=()=>{if(call===c)fail("Voice channel closed")};
       dc.onmessage=e=>{try{event(c,JSON.parse(e.data))}catch{if(call===c)fail("Invalid voice event")}};
       const offer=await pc.createOffer();
@@ -184,7 +195,7 @@ function talkCard(root, fallback) {
     if(key==="back")scene="ready";
     if(key==="focus" && socket?.readyState===1)socket.send(JSON.stringify({focus:+id,enabled:!history.find(h=>h.id===+id).focus}));
     if(key==="mute" && c){
-      c.muted=!c.muted; c.blocks=[]; c.talking=false;
+      c.muted=!c.muted; c.blocks=[]; c.overflow=false; c.talking=false;
       c.stream.getAudioTracks()[0].enabled=!c.muted;
       if(c.muted)socket.send("mute");
     }

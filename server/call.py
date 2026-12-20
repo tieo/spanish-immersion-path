@@ -73,6 +73,9 @@ async def converse(ws, sounds, language, offer):
             answer = await client.connect(language, focus, offer["sdp"])
         await ws.send_json({"answer": answer})
         context = json.dumps(focus, ensure_ascii=False)
+        async with asyncio.timeout(20):
+            if await ws.receive_text() != "ready":
+                raise ValueError("media channel unavailable")
         if selected and focus:
             await client.cue("Start this exercise now. Say the target, then invite a retry: " + context)
         last = 0
@@ -83,9 +86,13 @@ async def converse(ws, sounds, language, offer):
                 result = await coach.judge(language, pcm, context)
             except Exception as error:
                 log.error("Pronunciation check failed (%s)", type(error).__name__)
-                await ws.send_json({"unavailable": True})
+                await ws.send_json({"unavailable": True, "turn": number})
                 return
-            if result and number == last:
+            if number != last:
+                return
+            if not result:
+                await ws.send_json({"turn": number, "checked": True})
+            else:
                 context = json.dumps(result, ensure_ascii=False)
                 sounds.record(language, result)
                 await ws.send_json({"turn": number, "correction": result, "history": sounds.history(language)})

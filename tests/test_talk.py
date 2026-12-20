@@ -37,3 +37,39 @@ class TalkTest(unittest.TestCase):
         contrast = dict(rhotic=True, phrase="Mi perro se llama Paco", heard="pero", target="perro", cue="Haz vibrar la lengua.")
         self.assertFalse(coach.supported("es", contrast))
         self.assertTrue(coach.supported("es", dict(rhotic=False, phrase="peso", heard="piso", target="peso", cue="Abre la boca.")))
+
+
+class VoiceTest(unittest.IsolatedAsyncioTestCase):
+    async def test_confirmation(self):
+        from unittest.mock import AsyncMock, patch
+        proposed = dict(phrase="my accent", heard="like bed", target="like cat",
+                        cue="Open wider.", rhotic=False)
+        for label in ["like bed", "like cat", ""]:
+            with patch.object(coach, "evaluate", AsyncMock(side_effect=[proposed.copy(), label])) as listener:
+                result = await coach.judge("en-US", b"sample", "exercise")
+                self.assertEqual(bool(result), label == "like bed")
+                self.assertNotIn("exercise", listener.await_args.args[2])
+                self.assertTrue(listener.await_args.kwargs["blind"])
+
+    async def test_wait_for_media(self):
+        from contextlib import asynccontextmanager
+        from unittest.mock import AsyncMock, patch
+        from server.call import converse
+
+        client = AsyncMock()
+        client.connect.return_value = "answer"
+
+        @asynccontextmanager
+        async def fake_session():
+            yield client
+
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        sounds.record("en-US", dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider."))
+        ws = AsyncMock()
+        ws.receive_text.return_value = "not ready"
+        with patch.object(coach, "session", fake_session):
+            with self.assertRaises(ValueError):
+                await converse(ws, sounds, "en-US", dict(sdp="offer", practice=1))
+        client.cue.assert_not_awaited()
+        self.assertEqual(client.connect.await_args.args[1][0]["heard"], "like bed")
