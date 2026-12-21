@@ -87,6 +87,11 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
         client.thread = AsyncMock(return_value="voice")
         client.send = AsyncMock()
         client.read = AsyncMock(return_value={"method":"thread/realtime/sdp","params":{"sdp":"answer"}})
-        await client.connect("en-US", [], "offer")
-        self.assertFalse(client.send.await_args.kwargs["clientManagedHandoffs"])
+        for modern in (False, True):
+            client.assessments = modern
+            await client.connect("en-US", [], "offer")
+            params = client.send.await_args.kwargs
+            self.assertTrue(params["clientManagedHandoffs"])
+            self.assertEqual(params["delegationAckFiller"], not modern)
+            self.assertIn(canvas.coach.ASSESS, params["prompt"])
         self.assertNotIn("dynamicTools", client.thread.await_args.kwargs)

@@ -155,9 +155,7 @@ class Client:
         await self.setup()
         # The backing text thread sees a transcript. Only the browser can
         # match the WebRTC handoff to the microphone buffer for this turn.
-        policy = VOICE + "\n" + (ASSESS if self.assessments else
-                          "Audio checks are unavailable to this voice. Never assess a learner's pronunciation. "
-                          "Explain that you cannot verify their attempt if asked.")
+        policy = VOICE + "\n" + ASSESS
         instructions = policy + """
 The app handles audio checks. Return no assessment or commentary. Do not use tools."""
         self.voice = await self.thread(instructions + "\nLanguage: " + LANGUAGES[language])
@@ -167,7 +165,9 @@ The app handles audio checks. Return no assessment or commentary. Do not use too
         await self.send("thread/realtime/start", threadId=self.voice, version="v3",
                         model=MODEL, outputModality="audio", prompt=prompt,
                         initialItems=[{"role": "developer", "text": prompt}],
-                        includeStartupContext=False, clientManagedHandoffs=self.assessments, delegationAckFiller=False,
+                        includeStartupContext=False, clientManagedHandoffs=True,
+                        # Older tabs release PCM only once a spoken reply starts.
+                        delegationAckFiller=not self.assessments,
                         transport={"type": "webrtc", "sdp": sdp})
         while True:
             msg = await self.read()

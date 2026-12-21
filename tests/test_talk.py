@@ -57,7 +57,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         client = AsyncMock()
         async with asyncio.TaskGroup() as group:
             check = Assessment(client, group)
-            check.start(1)
+            await check.start(1)
             await check.request(1)
             await check.request(1)
             client.cue.assert_not_awaited()
@@ -67,16 +67,16 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
             await check.request(1)
             client.cue.assert_awaited_once()
             self.assertIn("PROH-duct", client.cue.await_args.args[0])
-            check.start(2)
+            await check.start(2)
             await check.request(2)
-            check.start(3)
+            await check.start(3)
             await check.finish(2, contrast)
             await check.finish(3, "No specific difference confirmed.")
             client.cue.assert_awaited_once()
             await check.request(3)
             self.assertEqual(client.cue.await_count, 2)
             self.assertNotIn("PROH-duct", client.cue.await_args.args[0])
-            check.start(4)
+            await check.start(4)
             await check.request(4)
             check.stop()
             await check.finish(4, contrast)
@@ -147,6 +147,56 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
                 await converse(ws, sounds, "en-US", dict(sdp="offer", practice=1))
         client.cue.assert_not_awaited()
         self.assertEqual(client.connect.await_args.args[1][0]["heard"], "like bed")
+
+    async def test_early_next_handoff_supersedes_pending_verdict(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from server.call import Assessment
+        client = AsyncMock(voice="old")
+        async with asyncio.TaskGroup() as group:
+            check = Assessment(client, group)
+            await check.start(1)
+            await check.request(1)
+            await check.request(2)
+            await check.finish(1, "Late")
+            client.cue.assert_not_awaited()
+            await check.start(2)
+            await check.finish(2, "Uncertain")
+            client.cue.assert_awaited_once()
+
+    async def test_server_handoff_matches_only_its_own_turn(self):
+        from unittest.mock import AsyncMock
+        from server.call import monitor
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        done = {"method": "thread/realtime/transcript/done",
+                "params": {"role": "user", "text": " One more time"}}
+        request = {"method": "thread/realtime/itemAdded", "params": {"item": {
+            "type": "handoff_request", "handoff_id": "one", "input_transcript": "One more time"}}}
+        import asyncio
+        from server.call import Assessment
+        closed = {"method": "thread/realtime/closed"}
+        for events in ([request, done], [done, request]):
+            client = AsyncMock(voice="old")
+            client.read.side_effect = [*events, request, closed]
+            async with asyncio.TaskGroup() as group:
+                fallback = Assessment(client, group)
+                await monitor(client, sounds.db, "es", fallback=fallback)
+                await fallback.start(1)
+                await fallback.finish(1, "Uncertain")
+                client.cue.assert_awaited_once()
+
+        # The browser has started a repeat, but the voice stream is still
+        # finishing its previous turn. A late handoff belongs to that turn.
+        client = AsyncMock(voice="old")
+        client.read.side_effect = [done, request, done, closed]
+        async with asyncio.TaskGroup() as group:
+            fallback = Assessment(client, group)
+            await fallback.start(1)
+            await fallback.start(2)
+            await monitor(client, sounds.db, "es", fallback=fallback)
+            await fallback.finish(2, "Uncertain")
+            client.cue.assert_not_awaited()
 
     async def test_transcript_survives_disconnect(self):
         import sqlite3

@@ -28,6 +28,7 @@ if os.environ.get("SIP_ENVIRONMENT"):
     reports.init()
 
 log = logging.getLogger(__name__)
+transport = logging.getLogger("uvicorn.error")
 
 
 class Sounds:
@@ -88,20 +89,32 @@ class Assessment:
     def __init__(self, client, group):
         self.client = client
         self.group = group
+        self.latest = 0
+        self.early = None
         self.active = self.requested = self.result = self.waiter = None
 
     def stop(self):
+        self.early = None
         if self.waiter:
             self.waiter.cancel()
         self.active = self.requested = self.result = self.waiter = None
 
-    def start(self, turn):
+    async def start(self, turn):
+        early = self.early
         self.stop()
-        self.active = turn
+        self.active = self.latest = turn
+        if early == turn:
+            await self.request(turn)
 
     async def request(self, turn):
+        if turn == self.latest + 1:
+            # The subscription event stream can outrun the browser socket.
+            self.stop()
+            self.early = turn
+            return
         if not turn or turn != self.active or self.requested:
             return
+        transport.info("Talk %s turn %s requested", self.client.voice[-6:], turn)
         self.requested = turn
         if self.result is None:
             self.waiter = self.group.create_task(self.expire(turn))
@@ -122,6 +135,7 @@ class Assessment:
             await self.reply()
 
     async def reply(self):
+        transport.info("Talk %s turn %s dispatching verdict", self.client.voice[-6:], self.active)
         finding = self.result
         self.stop()
         if not isinstance(finding, dict):
@@ -138,15 +152,30 @@ class Assessment:
             + json.dumps({key: finding[key] for key in coach.FIELDS}, ensure_ascii=False))
 
 
-async def monitor(client, db, language, board=None, legacy=None):
+async def monitor(client, db, language, board=None, legacy=None, fallback=None):
     # Both speakers can be mid-turn during an interruption. Persist each piece
     # before the next await, so even abrupt hangups leave a readable partial.
     pending = {}
+    completed = 0
+    last_text = delegated = None
+    seen = set()
     while True:
         event = await client.read()
         method = event.get("method")
         if method == "thread/realtime/closed":
             return
+        if fallback and method == "thread/realtime/itemAdded":
+            item = event["params"]["item"]
+            if item.get("type") == "handoff_request" and item["handoff_id"] not in seen:
+                seen.add(item["handoff_id"])
+                # The handoff can straddle transcript completion. Never apply
+                # a late request to a retry just because it is active now.
+                text = item["input_transcript"].strip()
+                if "user" in pending or text != last_text:
+                    delegated = text
+                elif text:
+                    await fallback.request(completed)
+            continue
         if method not in ("thread/realtime/transcript/delta", "thread/realtime/transcript/done"):
             continue
         part = event["params"]
@@ -169,6 +198,12 @@ async def monitor(client, db, language, board=None, legacy=None):
                     db.execute("update transcript set text=text || ? where id=?", (text, pending[speaker]))
         if final:
             pending.pop(speaker, None)
+        if fallback and speaker == "user" and final:
+            completed += 1
+            last_text = text.strip()
+            if delegated and delegated == last_text:
+                await fallback.request(completed)
+            delegated = None
         if speaker == "user" and legacy is not None:
             await legacy.receive(text, final)
 
@@ -222,7 +257,9 @@ async def converse(ws, sounds, language, offer):
                 # General explanations keep their whole canvas. Only a
                 # comparison for the active exercise belongs beside it.
                 target = (board.scene or {}).get("word")
-                if selected and focus and not board.scene:
+                if legacy and legacy.enabled and legacy.active == number:
+                    target = legacy.display.shown
+                if selected and focus and not board.scene and not target:
                     target = focus[0]["phrase"]
                 if number == last and target and result["phrase"].strip().casefold() == target.casefold():
                     message["correction"] = result
@@ -266,7 +303,9 @@ async def converse(ws, sounds, language, offer):
             display = visuals.Display(ws, language, board)
             legacy = None if offer.get("canvas") is True else visuals.LegacyReferences(ws, language)
             assessment = Assessment(client, group)
-            reader = group.create_task(monitor(client, sounds.db, language, board, legacy))
+            fallback = None if client.assessments else assessment
+            transport.info("Talk %s handoff via %s", client.voice[-6:], "server" if fallback else "browser")
+            reader = group.create_task(monitor(client, sounds.db, language, board, legacy, fallback))
             listener = group.create_task(listen())
             submitted = 0
             while True:
@@ -321,7 +360,7 @@ async def converse(ws, sounds, language, offer):
                         legacy.stop()
                     if message["text"] == "onset":
                         last += 1
-                        assessment.start(last)
+                        await assessment.start(last)
                         speaking.set()
                         if legacy and legacy.enabled:
                             await legacy.onset(last)

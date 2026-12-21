@@ -56,7 +56,10 @@ model identity. A practice suggestion is not evidence of a detected error.
 The voice is instructed to delegate pronunciation assessments. The browser
 matches the delegation to the active WebRTC turn ID and submits one sample
 at the delegation offset. Waiting for turn.done can deadlock because the
-voice may keep the user turn open until it starts speaking. Other turns
+voice may keep the user turn open until it starts speaking. For older tabs
+that submit only at turn completion, a spoken acknowledgment releases
+the recording. The server matches the delegation to the completed user
+transcript and turn number instead of waiting for a browser request. Other turns
 submit on completion. Overlapping recordings without a known boundary,
 truncated samples and checks still pending after 15 seconds cannot support
 a spoken verdict. A new onset, mute or retry cancels the pending reply.
