@@ -61,7 +61,13 @@ model identity. A practice suggestion is not evidence of a detected error.
 
 ## Spoken feedback
 
-The voice is instructed to delegate pronunciation assessments. The browser
+The voice delegates new pronunciation attempts. Questions about the previous
+result or how the check works use the conversation instead. If a delegated
+recording is classified as discussion, the coach receives the previous feedback
+from this call and the selected pronunciation reference. A recording without
+a detected contrast supplies no individual word rating.
+
+The browser
 matches the delegation to the active WebRTC turn ID and submits one sample
 at the delegation offset. Waiting for turn.done can deadlock because the
 voice may keep the user turn open until it starts speaking. For older tabs

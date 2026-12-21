@@ -82,6 +82,8 @@ class Sounds:
 
     def complete(self, call_id, turn, language, check):
         status = "correction" if check.finding else "no confirmed contrast"
+        if check.reason == "discussion":
+            status = "discussion"
         self.check_status(call_id, turn, status, language=language, check=check)
 
     def rendered(self, call_id, turn):
@@ -250,7 +252,7 @@ async def converse(ws, sounds, language, offer):
             legacy = None if offer.get("canvas") is True else visuals.LegacyReferences(ws, language)
             practice = focus[0]["phrase"] if selected and focus else None
             presentation = visuals.Presentation(display, legacy, practice)
-            assessment = Assessment(client, group, presentation.show)
+            assessment = Assessment(client, group, presentation.show, language)
             fallback = None if client.assessments else assessment
             transport.info("Talk %s handoff via %s", client.voice[-6:], "server" if fallback else "browser")
             reader = group.create_task(monitor(client, sounds.db, language, board, legacy, fallback))

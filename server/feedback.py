@@ -29,9 +29,10 @@ class Turn:
         )
 
 
-def explanation(reason):
+def explanation(reason, reference):
     if reason == "no_difference":
-        return "Neither check picked up a clear difference in this recording."
+        return (f"Neither check detected a specific pronunciation issue relative to {reference} "
+                "in the recording as a whole. No word was individually verified.")
     if reason == "unclear_audio":
         return "Both checks found the recording too unclear to assess."
     if reason == "one_listener":
@@ -53,12 +54,12 @@ def explanation(reason):
     return "The audio check was unavailable."
 
 
-def speech(result):
+def speech(result, reference="the selected practice accent"):
     if not isinstance(result, dict):
         return (
             "Convey only this outcome in one short sentence in the conversation language. "
             "Then stop. No repeat request, follow-up, grade, or advice. Never infer "
-            "correctness or a specific mistake. " + explanation(result)
+            "correctness or a specific mistake. " + explanation(result, reference)
         )
     data = {key: result[key] for key in coach.FIELDS}
     if result.get("span"):
@@ -80,7 +81,9 @@ def speech(result):
 class Assessment:
     """Only the live turn can present a result. Storage outlives that turn."""
 
-    def __init__(self, client, group, show=None):
+    def __init__(self, client, group, show=None, language=None):
+        self.reference = coach.LANGUAGES[language] if language else "the selected practice accent"
+        self.previous = None
         self.client, self.group, self.show = client, group, show
         self.latest = 0
         self.current = self.early = None
@@ -144,9 +147,24 @@ class Assessment:
                     turn.shown = True
                 except TimeoutError:
                     log.error("Talk comparison send timed out on turn %s", turn.number)
-            if self.current is turn and turn.requested:
+            if self.current is not turn:
+                return
+            if (turn.shown or turn.requested) and turn.result != "discussion":
+                self.previous = (json.dumps({k: turn.result[k] for k in coach.FIELDS}, ensure_ascii=False)
+                                 if isinstance(turn.result, dict) else explanation(turn.result, self.reference))
+            if turn.requested:
                 self.current = None
                 log.info("Talk %s turn %s dispatching verdict", self.client.voice[-6:], turn.number)
-                await self.client.cue(speech(turn.result))
+                await self.client.cue(self.response(turn.result))
         finally:
             turn.publishing = False
+
+    def response(self, result):
+        if result == "discussion":
+            return (
+                "Answer the learner's question about the previous feedback directly. "
+                "Do not assess this question as a pronunciation attempt. Talk instructs "
+                f"you to check recorded speech against {self.reference}. "
+                "Previous check in this call: " + (self.previous or "No result available.")
+            )
+        return speech(result, self.reference)

@@ -124,6 +124,47 @@ class FeedbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coach.reconcile("es", primary, dict(vote, phrase="otro", rhotic=True)).reason,
                          "different_word")
 
+    async def test_delegated_clarifications_keep_the_reference_and_previous_evidence(self):
+        client, show = AsyncMock(voice="test"), AsyncMock()
+        async with asyncio.TaskGroup() as group:
+            check = Assessment(client, group, show, "en-US")
+            for number, result in enumerate(("no_difference", "discussion", "discussion",
+                                              FINDING, "discussion"), 1):
+                await check.start(number)
+                await check.request(number)
+                await check.finish(number, result)
+        prompts = [args.args[0] for args in client.cue.await_args_list]
+        for prompt in prompts[:3]:
+            self.assertIn("General American English", prompt)
+            self.assertIn("recording as a whole", prompt)
+            self.assertNotIn("product", prompt)
+        self.assertIn(FINDING["target"], prompts[-1])
+        show.assert_awaited_once_with(4, FINDING)
+
+    async def test_practice_comparison_is_available_to_a_later_question(self):
+        client = AsyncMock(voice="test")
+        async with asyncio.TaskGroup() as group:
+            check = Assessment(client, group, AsyncMock(), "en-US")
+            await check.start(1)
+            await check.finish(1, FINDING, "product")
+            await check.start(2)
+            await check.request(2)
+            await check.finish(2, "discussion")
+        client.cue.assert_awaited_once()
+        self.assertIn(FINDING["target"], client.cue.await_args.args[0])
+
+    def test_discussion_cannot_become_a_pronunciation_result(self):
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        for other in ("discussion", "contrast", "no_difference"):
+            result = coach.reconcile("en-US", {"outcome": "discussion"}, {"outcome": other})
+            self.assertEqual(result.reason, "discussion")
+            self.assertIsNone(result.finding)
+        sounds.complete("a", 1, "en-US", result)
+        self.assertEqual(sounds.db.execute("select status from pronunciation_checks").fetchone()[0],
+                         "discussion")
+        self.assertEqual(sounds.history("en-US"), [])
+
     def test_persistent_evidence_and_receipt_are_scoped_to_the_call(self):
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
