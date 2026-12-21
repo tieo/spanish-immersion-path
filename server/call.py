@@ -192,9 +192,9 @@ async def converse(ws, sounds, language, offer):
                     async with coach.session() as fresh:
                         async with asyncio.timeout(8):
                             await fresh.setup()
-                        result = await coach.judge(language, pcm, context, fresh)
+                        result = await coach.judge(language, pcm, fresh)
                 else:
-                    result = await coach.judge(language, pcm, context, worker)
+                    result = await coach.judge(language, pcm, worker)
             except asyncio.CancelledError:
                 sounds.check_status(client.voice, number, "cancelled")
                 raise

@@ -73,14 +73,9 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
             await check.finish(4, contrast)
             self.assertEqual(client.cue.await_count, 2)
 
-    async def test_blind_check_uses_fresh_thread_on_same_worker(self):
+    async def test_parallel_checks_require_matching_sound_and_location(self):
         import json
         from unittest.mock import AsyncMock
-
-        worker = AsyncMock()
-        worker.thread.side_effect = ["first", "blind"]
-        proposal = dict(phrase="accent", heard="like bed", target="like cat",
-                        cue="Open wider.", rhotic=False)
 
         def answer(thread, data):
             return {"method":"item/completed", "params":{"threadId":thread,
@@ -89,24 +84,37 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         def done(thread):
             return {"method":"turn/completed", "params":{"threadId":thread, "turn":{"status":"completed"}}}
 
-        worker.read.side_effect = [answer("first", proposal), done("first"),
-                                   answer("blind", {"label":"like bed"}), done("first"), done("blind")]
-        result = await coach.judge("en-US", bytes(6400), "exercise", worker)
-        self.assertEqual(result["heard"], "like bed")
-        self.assertEqual([c.kwargs["threadId"] for c in worker.send.await_args_list], ["first", "blind"])
-        self.assertEqual(worker.read.await_count, 5)
-        worker.setup.assert_not_awaited()
+        contrast = dict(phrase="accent", actual="ɛ", expected="æ", occurrence=2, syllable=1, rhotic=False)
+        advice = dict(contrast, heard="EK-sent", target="AK-sent", cue="Open wider.")
+        uncertain = dict(phrase="", actual="", expected="", occurrence=0, syllable=0, rhotic=False)
+        for change in [{}, dict(phrase="other"), dict(actual="e"), dict(expected="a"),
+                       dict(occurrence=1), dict(syllable=2), uncertain]:
+            with self.subTest(change=change):
+                worker = AsyncMock()
+                worker.thread.side_effect = ["first", "blind"]
+                events = iter([answer("blind", contrast | change), done("blind"),
+                               done("blind"), answer("first", advice), done("first")])
 
-    async def test_confirmation(self):
-        from unittest.mock import AsyncMock, patch
-        proposed = dict(phrase="my accent", heard="like bed", target="like cat",
-                        cue="Open wider.", rhotic=False)
-        for label in ["like bed", "like cat", ""]:
-            with patch.object(coach, "evaluate", AsyncMock(side_effect=[proposed.copy(), label])) as listener:
-                result = await coach.judge("en-US", b"sample", "exercise", AsyncMock())
-                self.assertEqual(bool(result), label == "like bed")
-                self.assertNotIn("exercise", listener.await_args.args[2])
-                self.assertTrue(listener.await_args.kwargs["blind"])
+                async def receive():
+                    self.assertEqual(worker.send.await_count, 2)
+                    return next(events)
+
+                worker.read.side_effect = receive
+                result = await coach.judge("en-US", bytes(6400), worker)
+                self.assertEqual(result, None if change else {k:advice[k] for k in coach.FIELDS})
+                first, second = [c.kwargs for c in worker.send.await_args_list]
+                self.assertNotEqual(first["threadId"], second["threadId"])
+                self.assertEqual(first["input"], second["input"])
+                self.assertEqual(first["input"][0]["text"], coach.LANGUAGES["en-US"])
+                self.assertNotIn("cue", second["outputSchema"]["properties"])
+
+    async def test_missing_listener_cannot_confirm(self):
+        from unittest.mock import AsyncMock
+        client = AsyncMock()
+        client.thread.side_effect = ["one", "two"]
+        client.read.return_value = {"method":"turn/completed", "params":{"threadId":"two", "turn":{"status":"failed"}}}
+        with self.assertRaises(ConnectionError):
+            await coach.judge("en-US", bytes(6400), client)
 
     async def test_wait_for_media(self):
         from contextlib import asynccontextmanager
@@ -247,7 +255,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         client.setup.side_effect = setup
         samples = []
 
-        async def judge(language, pcm, context, worker):
+        async def judge(language, pcm, worker):
             samples.append(pcm[0])
             return dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
 

@@ -44,6 +44,7 @@ talk:
   feedback_request: respond to the attempt, acknowledge uncertainty, give physical guidance when asked
   diagnosis: only attribute a mistake to the learner after acoustic confirmation
   assessment: use the matching audio check for spoken feedback, abstain on missing or inconclusive evidence
+  listeners: two parallel independent checks of current audio must agree on word, occurrence, syllable and sound contrast
   canvas:
     purpose: show whatever the session is explaining during speech
     content: draw and update named shapes, paths and labels, or use a specialized illustration
