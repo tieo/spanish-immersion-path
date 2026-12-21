@@ -14,7 +14,7 @@ log = logging.getLogger("uvicorn.error")
 class Turn:
     number: int
     requested: bool = False
-    result: dict | str | None = None
+    result: dict | str | coach.Check | None = None
     exercise: str | None = None
     shown: bool = False
     publishing: bool = False
@@ -30,13 +30,29 @@ class Turn:
 
 
 def explanation(reason, reference):
+    if isinstance(reason, coach.Check):
+        if reason.candidates:
+            outcome = explanation(reason.reason, reference)
+            if reason.reason == "one_listener":
+                other = reason.verifier if reason.primary == "contrast" else reason.primary
+                outcome += " The other listener " + {
+                    "no_difference": "detected no clear difference.",
+                    "unclear_audio": "found the audio unclear.",
+                    "uncertain": "was unsure.",
+                }[other]
+            return (outcome
+                    + f" Talk sets {reference} as the reference. These are unconfirmed proposals only. "
+                    "Never imply the learner made a mistake. Treat IPA as silent data. "
+                    "actual is a listener estimate, expected its proposed reference. "
+                    + json.dumps(reason.candidates, ensure_ascii=False))
+        reason = reason.reason
     if reason == "no_difference":
         return (f"Neither check detected a specific pronunciation issue relative to {reference} "
                 "in the recording as a whole. No word was individually verified.")
     if reason == "unclear_audio":
         return "Both checks found the recording too unclear to assess."
     if reason == "one_listener":
-        return "Only one check detected a possible difference, so it remains unconfirmed."
+        return "The two listeners could not confirm a pronunciation issue."
     if reason == "different_occurrence":
         return "The checks flagged different repetitions of the word."
     if reason == "different_word":
@@ -55,6 +71,18 @@ def explanation(reason, reference):
 
 
 def speech(result, reference="the selected practice accent"):
+    if isinstance(result, coach.Check) and result.candidates:
+        if result.reason == "one_listener":
+            summary = "Name the word and demonstrate the sounds as one listener's unconfirmed impression."
+        elif result.reason == "different_occurrence":
+            summary = ("Say the listeners picked different repetitions. Only name a shared "
+                       "sound pair if actual, expected and syllable match.")
+        else:
+            summary = "Describe where the listeners disagreed without choosing either proposal."
+        return (
+            "One brief sentence, at most 16 words. " + summary
+            + " No advice, repeat request or grade. " + explanation(result, reference)
+        )
     if not isinstance(result, dict):
         return (
             "Convey only this outcome in one short sentence in the conversation language. "
@@ -130,6 +158,8 @@ class Assessment:
         if turn.deadline:
             turn.deadline.cancel()
             turn.deadline = None
+        if isinstance(result, coach.Check):
+            result = result.finding or (result if result.candidates else result.reason)
         turn.result, turn.exercise = result, exercise
         await self.publish(turn)
 

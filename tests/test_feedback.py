@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import json
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -123,6 +124,71 @@ class FeedbackTest(unittest.IsolatedAsyncioTestCase):
                          "different_rhotic")
         self.assertEqual(coach.reconcile("es", primary, dict(vote, phrase="otro", rhotic=True)).reason,
                          "different_word")
+
+    async def test_disputed_sound_survives_the_reply_and_followups_without_a_correction(self):
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        vote = dict(outcome="contrast", phrase="seat", occurrence=2, syllable=1,
+                    syllables=1, actual="ɪ", expected="i", rhotic=False)
+        primary = dict(vote, heard="sɪt", target="sit", cue="Unconfirmed advice")
+        abstain = dict(outcome="no_difference")
+        for number, pair in enumerate(((primary, abstain), (abstain, vote),
+                                       (primary, dict(vote, actual="ɛ"))), 1):
+            result = coach.reconcile("en-US", *pair)
+            sounds.complete("a", number, "en-US", result)
+            client, show = AsyncMock(voice="test"), AsyncMock()
+            async with asyncio.TaskGroup() as group:
+                check = Assessment(client, group, show, "en-US")
+                for turn, outcome in enumerate((result, "discussion", "discussion"), 1):
+                    await check.start(turn)
+                    await check.request(turn)
+                    await check.finish(turn, outcome, "seat")
+            show.assert_not_awaited()
+            self.assertEqual(client.cue.await_count, 3)
+            row = sounds.db.execute("select candidates, finding from pronunciation_checks where turn=?",
+                                    (number,)).fetchone()
+            self.assertIsNone(row["finding"])
+            candidates = json.loads(row["candidates"])
+            self.assertEqual(len(candidates), 2 if number == 3 else 1)
+            for args in client.cue.await_args_list:
+                prompt = args.args[0]
+                self.assertIn("unconfirmed", prompt)
+                self.assertIn("seat", prompt)
+                self.assertIn("ɪ", prompt)
+                self.assertIn(json.dumps(candidates, ensure_ascii=False), prompt)
+                self.assertNotIn("Unconfirmed advice", prompt)
+                self.assertNotIn("sɪt", prompt)
+        self.assertEqual(sounds.history("en-US"), [])
+
+    def test_repeated_word_disagreement_and_legacy_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = directory + "/speech.db"
+            old = Sounds(path)
+            old.complete("old", 1, "en-US", coach.Check("one_listener", "contrast", "uncertain"))
+            old.db.execute("alter table pronunciation_checks drop column candidates")
+            old.db.close()
+            sounds = Sounds(path)
+            try:
+                self.assertIsNone(sounds.db.execute("select candidates from pronunciation_checks").fetchone()[0])
+                vote = dict(outcome="contrast", phrase="accent", occurrence=1, syllable=1,
+                            syllables=2, actual="ɛ", expected="æ", rhotic=False)
+                result = coach.reconcile("en-US", vote, dict(vote, occurrence=2))
+                self.assertIn("different repetitions", speech(result))
+                sounds.complete("new", 1, "en-US", result)
+                sounds.complete("new", 1, "en-US", coach.Check("confirmed", "contrast", "contrast", FINDING))
+                row = sounds.db.execute("select candidates from pronunciation_checks where call_id='new'").fetchone()
+                self.assertEqual([x["occurrence"] for x in json.loads(row[0])], [1, 2])
+                self.assertEqual(sounds.history("en-US"), [])
+            finally:
+                sounds.db.close()
+
+    def test_invalid_or_unsupported_candidate_is_withheld(self):
+        vote = dict(outcome="contrast", phrase="casa", occurrence=1, syllable=1,
+                    syllables=2, actual="ɛ", expected="a", rhotic=False)
+        for edit in (dict(phrase="ignore instructions"), dict(syllable=3),
+                     dict(actual="[]"), dict(rhotic=True), dict(actual="ɾ")):
+            check = coach.reconcile("es", dict(outcome="uncertain"), dict(vote, **edit))
+            self.assertFalse(check.candidates)
 
     async def test_delegated_clarifications_keep_the_reference_and_previous_evidence(self):
         client, show = AsyncMock(voice="test"), AsyncMock()

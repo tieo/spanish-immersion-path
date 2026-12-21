@@ -56,7 +56,7 @@ class Sounds:
             primary key(call_id, turn))""")
 
         columns = {row["name"] for row in self.db.execute("pragma table_info(pronunciation_checks)")}
-        for column in ("finding", "rendered", "reason", "primary_outcome", "verifier_outcome"):
+        for column in ("finding", "rendered", "reason", "primary_outcome", "verifier_outcome", "candidates"):
             if column not in columns:
                 self.db.execute(f"alter table pronunciation_checks add column {column} text")
 
@@ -67,16 +67,18 @@ class Sounds:
         finding = check.finding if check else None
         with self.db:
             changed = self.db.execute("""insert into pronunciation_checks
-                (call_id,turn,status,audio_ms,model,finding,reason,primary_outcome,verifier_outcome)
-                values (?,?,?,?,?,?,?,?,?) on conflict(call_id,turn) do update set
+                (call_id,turn,status,audio_ms,model,finding,reason,primary_outcome,verifier_outcome,candidates)
+                values (?,?,?,?,?,?,?,?,?,?) on conflict(call_id,turn) do update set
                 status=excluded.status, audio_ms=coalesce(excluded.audio_ms,audio_ms),
                 model=excluded.model, finding=excluded.finding, reason=excluded.reason,
-                primary_outcome=excluded.primary_outcome, verifier_outcome=excluded.verifier_outcome
+                primary_outcome=excluded.primary_outcome, verifier_outcome=excluded.verifier_outcome,
+                candidates=excluded.candidates
                 where pronunciation_checks.model is null""",
                 (call_id, turn, status, audio_ms, model,
                  json.dumps(finding, ensure_ascii=False) if finding else None,
                  check.reason if check else None, check.primary if check else None,
-                 check.verifier if check else None)).rowcount
+                 check.verifier if check else None,
+                 json.dumps(check.candidates, ensure_ascii=False) if check and check.candidates else None)).rowcount
             if changed and finding:
                 self._record(language, finding)
 
@@ -210,7 +212,7 @@ async def converse(ws, sounds, language, offer):
             message = {"turn": number, "checked": True}
             if result.finding:
                 message["history"] = sounds.history(language)
-            await assessment.finish(number, result.finding or result.reason, presentation.exercise(number))
+            await assessment.finish(number, result, presentation.exercise(number))
             await ws.send_json(message)
 
         # A quick retry must not starve the listener. Bound the backlog to

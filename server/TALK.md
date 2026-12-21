@@ -51,7 +51,11 @@ A completed check records the model acknowledged by the analysis thread.
 The primary_outcome and verifier_outcome fields record each listener's
 decision. The reason field records why the pair passed or stopped, including
 the first disagreement or an IPA validation failure. Older checks without
-these fields have an unknown cause. Only confirmed contrasts retain IPA.
+these fields have an unknown cause. On disagreement, candidates stores the proposed word, location and sound
+pair for each listener who reported a supported contrast. These tentative
+observations explain the result to the voice and its follow-ups. They never
+supply practice entries, advice or a displayed comparison. A missing candidate
+cannot be reconstructed from a transcript or another recording.
 For a confirmed contrast, finding holds the original IPA, changed range and
 cue. It commits with the practice count, once per call and turn. The rendered
 timestamp records the browser's acknowledgment of a laid out comparison.
