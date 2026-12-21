@@ -12,7 +12,9 @@ needs no Codex credentials.
 The negotiated WebRTC connection carries live speech directly between
 the browser and the voice service. Each turn sends at most
 20 seconds of microphone PCM to the private worker for separate Astra
-analysis. Pronunciation checks use ephemeral threads. The app persists
+analysis. Subscription setup begins at speech onset. Both checks use the same
+worker with separate ephemeral threads. The verifier receives the recording
+and sorted sound labels without the first listener's verdict. The app persists
 example words, a short phrase, a cue, count and focus in speech.db.
 Disconnecting closes the media tracks and cancels pending checks.
 

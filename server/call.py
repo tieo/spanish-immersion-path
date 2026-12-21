@@ -13,6 +13,7 @@ import os
 import sqlite3
 import stat
 import time
+from contextlib import AsyncExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -184,9 +185,16 @@ async def converse(ws, sounds, language, offer):
             await client.cue("Model this word with one brief physical cue: " + context)
         last = 0
 
-        async def check(number, pcm):
+        async def check(number, pcm, preparation):
             try:
-                result = await coach.judge(language, pcm, context)
+                worker = await preparation
+                if worker is None:
+                    async with coach.session() as fresh:
+                        async with asyncio.timeout(8):
+                            await fresh.setup()
+                        result = await coach.judge(language, pcm, context, fresh)
+                else:
+                    result = await coach.judge(language, pcm, context, worker)
             except asyncio.CancelledError:
                 sounds.check_status(client.voice, number, "cancelled")
                 raise
@@ -215,17 +223,35 @@ async def converse(ws, sounds, language, offer):
         # A quick retry must not starve the listener. Bound the backlog to
         # the newest waiting sample and never play a delayed second response.
         queue = asyncio.Queue(maxsize=1)
+        speaking = asyncio.Event()
 
         def drop_waiting():
             if not queue.empty():
                 number, _ = queue.get_nowait()
                 sounds.check_status(client.voice, number, "superseded")
 
+        async def prepare(stack):
+            try:
+                async with asyncio.timeout(8):
+                    worker = await stack.enter_async_context(coach.session())
+                    await worker.setup()
+                    return worker
+            except Exception as error:
+                log.warning("Listener preparation failed (%s)", type(error).__name__)
+                await stack.aclose()
+                return None
+
         async def listen():
             while True:
-                number, pcm = await queue.get()
-                await check(number, pcm)
-                del pcm
+                await speaking.wait()
+                # Claim the first recording even if setup is still running.
+                # A quick retry can replace only the waiting sample.
+                async with AsyncExitStack() as stack, asyncio.TaskGroup() as tasks:
+                    preparation = tasks.create_task(prepare(stack))
+                    number, pcm = await queue.get()
+                    speaking.clear()
+                    await check(number, pcm, preparation)
+                    del pcm
 
         async with asyncio.TaskGroup() as group:
             board = canvas.Board(ws, group, language)
@@ -257,6 +283,7 @@ async def converse(ws, sounds, language, offer):
                     submitted = last
                     drop_waiting()
                     queue.put_nowait((last, pcm))
+                    speaking.set()
                 elif message["text"] == "assess" and client.assessments:
                     await assessment.request(last)
                 elif message["text"] == "incomplete" and client.assessments:
@@ -287,6 +314,7 @@ async def converse(ws, sounds, language, offer):
                     if message["text"] == "onset":
                         last += 1
                         assessment.start(last)
+                        speaking.set()
                         if legacy and legacy.enabled:
                             await legacy.onset(last)
                         else:
@@ -296,6 +324,7 @@ async def converse(ws, sounds, language, offer):
                         assessment.stop()
                         drop_waiting()
                         listener.cancel()
+                        speaking.clear()
                         listener = group.create_task(listen())
                 else:
                     raise ValueError("unknown control")

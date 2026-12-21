@@ -73,13 +73,37 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
             await check.finish(4, contrast)
             self.assertEqual(client.cue.await_count, 2)
 
+    async def test_blind_check_uses_fresh_thread_on_same_worker(self):
+        import json
+        from unittest.mock import AsyncMock
+
+        worker = AsyncMock()
+        worker.thread.side_effect = ["first", "blind"]
+        proposal = dict(phrase="accent", heard="like bed", target="like cat",
+                        cue="Open wider.", rhotic=False)
+
+        def answer(thread, data):
+            return {"method":"item/completed", "params":{"threadId":thread,
+                    "item":{"type":"agentMessage", "text":json.dumps(data)}}}
+
+        def done(thread):
+            return {"method":"turn/completed", "params":{"threadId":thread, "turn":{"status":"completed"}}}
+
+        worker.read.side_effect = [answer("first", proposal), done("first"),
+                                   answer("blind", {"label":"like bed"}), done("first"), done("blind")]
+        result = await coach.judge("en-US", bytes(6400), "exercise", worker)
+        self.assertEqual(result["heard"], "like bed")
+        self.assertEqual([c.kwargs["threadId"] for c in worker.send.await_args_list], ["first", "blind"])
+        self.assertEqual(worker.read.await_count, 5)
+        worker.setup.assert_not_awaited()
+
     async def test_confirmation(self):
         from unittest.mock import AsyncMock, patch
         proposed = dict(phrase="my accent", heard="like bed", target="like cat",
                         cue="Open wider.", rhotic=False)
         for label in ["like bed", "like cat", ""]:
             with patch.object(coach, "evaluate", AsyncMock(side_effect=[proposed.copy(), label])) as listener:
-                result = await coach.judge("en-US", b"sample", "exercise")
+                result = await coach.judge("en-US", b"sample", "exercise", AsyncMock())
                 self.assertEqual(bool(result), label == "like bed")
                 self.assertNotIn("exercise", listener.await_args.args[2])
                 self.assertTrue(listener.await_args.kwargs["blind"])
@@ -164,7 +188,10 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         ws.receive_text.return_value = "ready"
         incoming = asyncio.Queue()
         incoming.put_nowait({"type":"websocket.receive", "text":"onset"})
-        incoming.put_nowait({"type":"websocket.receive", "bytes":bytes(6400)})
+        async def prepared():
+            # No complete sample exists until the worker has signed in.
+            incoming.put_nowait({"type":"websocket.receive", "bytes":bytes(6400)})
+        client.setup.side_effect = prepared
         ws.receive.side_effect = incoming.get
 
         async def sent(message):
@@ -181,6 +208,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(sounds.db.close)
         with patch.object(coach, "session", session), patch.object(coach, "judge", AsyncMock(return_value=result)):
             await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
+        client.setup.assert_awaited_once()
         self.assertEqual(sounds.history("en-US")[0]["phrase"], "accent")
         self.assertTrue(ws.send_json.await_args.args[0]["checked"])
         self.assertNotIn("correction", ws.send_json.await_args.args[0])
@@ -211,11 +239,16 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         async def session():
             yield client
 
-        async def judge(language, pcm, context):
-            if pcm[0] == 1:
+        async def setup():
+            if client.setup.await_count == 1:
                 attempt(2)
                 attempt(3)
                 await third.wait()
+        client.setup.side_effect = setup
+        samples = []
+
+        async def judge(language, pcm, context, worker):
+            samples.append(pcm[0])
             return dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
 
         async def sent(message):
@@ -238,6 +271,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(coach, "session", session), patch.object(coach, "judge", judge), \
                 patch("server.canvas.Board.run", prepare):
             await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer", canvas=True)), 2)
+        self.assertEqual(samples, [1, 3])
         self.assertEqual([(m["turn"], "correction" in m) for m in received], [(1,False),(3,True)])
         self.assertEqual(sounds.history("en-US")[0]["occurrences"], 2)
         client.cue.assert_not_awaited()
