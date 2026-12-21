@@ -281,6 +281,81 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("correction", ws.send_json.await_args.args[0])
         client.cue.assert_not_awaited()
 
+    async def test_cancel_during_comparison_suppresses_spoken_reply(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from server.call import Assessment
+
+        async def show(turn, finding):
+            check.stop()
+
+        client = AsyncMock(voice="retry")
+        async with asyncio.TaskGroup() as group:
+            check = Assessment(client, group, show)
+            await check.start(1)
+            await check.finish(1, dict(phrase="product", heard="[oʊ]", target="/ɑ/", cue="Open."))
+            await check.request(1)
+            client.cue.assert_not_awaited()
+
+    async def test_spoken_retry_shows_comparison_without_a_second_explicit_request(self):
+        for modern in (False, True):
+            with self.subTest(modern=modern):
+                await self.replay_spoken_retry(modern)
+
+    async def replay_spoken_retry(self, modern):
+        import asyncio
+        from contextlib import asynccontextmanager
+        from unittest.mock import AsyncMock, patch
+        from server import visuals
+        from server.call import converse
+
+        client = AsyncMock(voice="retry")
+        client.connect.return_value = "answer"
+        events, incoming = asyncio.Queue(), asyncio.Queue()
+        client.read.side_effect = events.get
+        ws = AsyncMock()
+        ws.receive_text.return_value = "ready"
+        ws.receive.side_effect = incoming.get
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        result = dict(phrase="product", heard="[ˈpɹoʊ.dʌkt]", target="/ˈpɹɑ.dʌkt/",
+                      span=[3, 5], cue="Open your jaw.")
+
+        @asynccontextmanager
+        async def session():
+            yield client
+
+        def attempt(text):
+            incoming.put_nowait({"type": "websocket.receive", "text": "onset"})
+            if modern:
+                incoming.put_nowait({"type": "websocket.receive", "text": "assess"})
+            events.put_nowait({"method": "thread/realtime/itemAdded", "params": {"item": {
+                "type": "handoff_request", "handoff_id": text, "input_transcript": text}}})
+            events.put_nowait({"method": "thread/realtime/transcript/done",
+                               "params": {"role": "user", "text": text}})
+            incoming.put_nowait({"type": "websocket.receive", "bytes": bytes(6400)})
+
+        async def sent(message):
+            if message.get("checked"):
+                if message["turn"] == 1:
+                    attempt("Product")
+                else:
+                    incoming.put_nowait({"type": "websocket.disconnect"})
+
+        ws.send_json.side_effect = sent
+        attempt("What do you think about my pronunciation of product")
+        visuals.reference.cache_clear()
+        self.addCleanup(visuals.reference.cache_clear)
+        with patch("server.canvas.Board.run", AsyncMock()), patch.object(coach, "session", session), patch.dict(visuals.LEXICONS,
+                {"en-US": "product\t/ˈpɹɑdʌkt/\n".encode()}), patch.object(
+                    coach, "judge", AsyncMock(side_effect=[None, result])):
+            offer = dict(sdp="offer", canvas=modern, assessments=modern)
+            await asyncio.wait_for(converse(ws, sounds, "en-US", offer), 2)
+        messages = [call.args[0] for call in ws.send_json.await_args_list]
+        self.assertEqual([m["turn"] for m in messages if "visual" in m], [2] if modern else [1])
+        self.assertEqual([(m["turn"], m["correction"]) for m in messages if "correction" in m],
+                         [(2, result)])
+
     async def test_quick_retry_finishes_active_check_and_only_shows_latest(self):
         import asyncio
         from contextlib import asynccontextmanager
