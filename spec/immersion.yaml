@@ -52,6 +52,8 @@ talk:
     conversation: keep the current scene across interruptions, let the session replace or clear it
     pacing: slow down replays the scene at reduced speed, normal restores speed
     independence: speech continues if drawing is slow or unavailable
+    comparison: show phonetic [estimate] and phonemic /target/ side by side without labels, highlight the differing sounds, and demonstrate them aloud
+    history: preserve the recorded notation for older entries without reconstructing missing audio
     feedback: show a confirmed contrast beside its matching exercise only, keep unrelated results in history
     controls: hands free, no view selection
   pronunciation_tools:

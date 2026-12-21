@@ -33,6 +33,15 @@ class TalkTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 coach.audio_input(bytes(size))
 
+    def test_ipa_change_belongs_to_the_confirmed_syllable(self):
+        contrast = dict(syllable=1, syllables=2, actual="ɛ", expected="æ")
+        self.assertEqual(coach.aligned(dict(syllable=1, syllables=1, actual="e", expected="eɪ"), "bet", "beɪt"), [1,1])
+        self.assertTrue(coach.aligned(contrast, "ˈɛk.sɛnt", "ˈæk.sɛnt"))
+        self.assertFalse(coach.aligned(contrast, "ˈɛk.sɛnt", "ˈɛk.sænt"))
+        self.assertFalse(coach.aligned(contrast, "ˈɛk.sɛnt", "ˈæk.sənt"))
+        self.assertFalse(coach.aligned(contrast, "ˈɛk.sɛnt", "ˈæk"))
+        self.assertFalse(coach.aligned(contrast, "ˈɛksɛnt", "ˈɛksænt"))
+
     def test_trill_control(self):
         contrast = dict(rhotic=True, phrase="Mi perro se llama Paco", heard="pero", target="perro", cue="Haz vibrar la lengua.")
         self.assertFalse(coach.supported("es", contrast))
@@ -84,9 +93,9 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         def done(thread):
             return {"method":"turn/completed", "params":{"threadId":thread, "turn":{"status":"completed"}}}
 
-        contrast = dict(phrase="accent", actual="ɛ", expected="æ", occurrence=2, syllable=1, rhotic=False)
-        advice = dict(contrast, heard="EK-sent", target="AK-sent", cue="Open wider.")
-        uncertain = dict(phrase="", actual="", expected="", occurrence=0, syllable=0, rhotic=False)
+        contrast = dict(phrase="accent", actual="ɛ", expected="æ", occurrence=2, syllable=1, syllables=2, rhotic=False)
+        advice = dict(contrast, heard="ˈɛk.sɛnt", target="ˈæk.sɛnt", cue="Open wider.")
+        uncertain = dict(phrase="", actual="", expected="", occurrence=0, syllable=0, syllables=0, rhotic=False)
         for change in [{}, dict(phrase="other"), dict(actual="e"), dict(expected="a"),
                        dict(occurrence=1), dict(syllable=2), uncertain]:
             with self.subTest(change=change):
@@ -101,7 +110,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
                 worker.read.side_effect = receive
                 result = await coach.judge("en-US", bytes(6400), worker)
-                self.assertEqual(result, None if change else {k:advice[k] for k in coach.FIELDS})
+                self.assertEqual(result, None if change else dict(phrase="accent", heard="[ˈɛk.sɛnt]", target="/ˈæk.sɛnt/", cue=advice["cue"], span=[1,6]))
                 first, second = [c.kwargs for c in worker.send.await_args_list]
                 self.assertNotEqual(first["threadId"], second["threadId"])
                 self.assertEqual(first["input"], second["input"])

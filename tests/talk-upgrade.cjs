@@ -90,10 +90,26 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
           emit({type:"turn.done",turn:{role:"user",start_ms:0,end_ms:100}});
           emit({type:"output_transcript.added",item:{text:"Accent."}});
         });
-        const correction = {phrase:"accent",heard:"/ɛ/",target:"/æ/",cue:"Open wider."};
+        const correction = {phrase:"accent",heard:"[ˈɛk.sɛnt]",target:"/ˈæk.sɛnt/",span:[1,6],cue:"Open wider."};
         peer.send(JSON.stringify({turn:1,checked:true,correction}));
         await page.waitForSelector(".dbpair",{timeout:2000});
         assert.match(await page.locator(".dbpair").innerText(),/ɛ[\s\S]*æ/);
+        assert.doesNotMatch(await page.locator(".dbpair").innerText(),/You said|Coach/);
+        assert.deepEqual(await page.locator(".dbpair b").allTextContents(),["ɛ","æ"]);
+        assert.deepEqual(await page.locator(".dbpair strong").allTextContents(),["[ˈɛk.sɛnt]","/ˈæk.sɛnt/"]);
+        peer.send(JSON.stringify({turn:1,checked:true,correction:{...correction,heard:"[sit]",target:"/siːt/",span:[1,1]}}));
+        await page.waitForFunction(()=>document.querySelector(".dbpair")?.textContent.includes("sit"),null,{timeout:2000});
+        assert.deepEqual(await page.locator(".dbpair b").allTextContents(),["i","iː"]);
+        peer.send(JSON.stringify({turn:1,checked:true,correction:{...correction,heard:"[bet]",target:"/beɪt/",span:[1,1]}}));
+        await page.locator(".dbpair b").filter({hasText:"eɪ"}).waitFor({timeout:2000});
+        assert.deepEqual(await page.locator(".dbpair b").allTextContents(),["e","eɪ"]);
+        peer.send(JSON.stringify({turn:1,checked:true,correction}));
+        await page.locator(".dbpair b").filter({hasText:"æ"}).waitFor({timeout:2000});
+        for(const width of [320,390,1100]){
+          await page.setViewportSize({width,height:844});
+          assert.ok(await page.locator(".dbpair").evaluate(el=>el.scrollWidth<=el.clientWidth));
+        }
+        await page.setViewportSize({width:390,height:844});
         assert.equal(await page.locator(".bmouth").isVisible(),true);
         await page.click("[data-action=speed]");
         await page.getByText("Normal speed").waitFor();

@@ -10,11 +10,14 @@ import base64
 import io
 import json
 import os
+import re
 import signal
 import tempfile
 import unicodedata
 import wave
 from contextlib import asynccontextmanager
+
+from .visuals import SOUNDS
 
 
 MODEL = "gpt-6.3-astra"
@@ -40,15 +43,20 @@ For silence, noise, ambiguous intent, multiple speakers, insufficient evidence
 or correct speech, return empty strings, zero indices and false for rhotic.
 Use the practice language. phrase is the affected word in ordinary spelling.
 Count occurrence of that word in this recording and syllable within the word
-from 1. In actual and expected give only the differing sound in broad IPA,
+from 1. Give the total syllable count of that word in syllables. In actual and expected give only the differing sound in broad IPA,
 without delimiters. For stress use the stressed syllable of each version.
+Do not force intermediate or uncertain sounds into a category. Withhold
+the contrast when it cannot be reliably transcribed.
 Set rhotic to true for any correction about R sounds, taps or trills."""
 ADVICE = """
-Describe that contrast in heard and target using simple respellings of the
-same word or syllable. No unrelated examples. Give one short physical cue."""
+Give heard as a broad phonetic IPA transcription of the affected word and
+target as its phonemic IPA in the practice accent, both without delimiters.
+Use a dot between every syllable, including before a stressed syllable.
+Keep the rest identical to isolate the one contrast. Include stress.
+Do not invent fine phonetic details. Give one short physical cue."""
 FIELDS = ("phrase", "heard", "target", "cue")
 MATCH = ("phrase", "actual", "expected")
-INDICES = ("occurrence", "syllable")
+INDICES = ("occurrence", "syllable", "syllables")
 
 
 def schema(advice):
@@ -236,4 +244,33 @@ async def judge(language, pcm, client):
             return None
         if any(first[k] != second[k] for k in (*INDICES, "actual", "expected")):
             return None
-        return {k: first[k] for k in FIELDS}
+        heard = first["heard"].strip("/[] ")
+        target = first["target"].strip("/[] ")
+        # A respelling or a second unrelated change would misrepresent the
+        # segment the two listeners agreed on.
+        for form in (heard, target):
+            if not re.fullmatch(f"[{SOUNDS}ˈˌ.ːˑ̪̞̥̩̃ʰʷʲ̯͡˞ˠ̚]+", form):
+                return None
+        span = aligned(first, heard, target)
+        if not span:
+            return None
+        return dict(phrase=first["phrase"], heard=f"[{heard}]", target=f"/{target}/", cue=first["cue"], span=span)
+
+
+def aligned(result, heard, target):
+    left, right = heard.split("."), target.split(".")
+    index = result["syllable"] - 1
+    if len(left) != result["syllables"] or len(left) != len(right):
+        return False
+    if not 0 <= index < len(left) or not all(left + right):
+        return False
+    if any(a != b for i, (a, b) in enumerate(zip(left, right)) if i != index):
+        return False
+    source, dest = left[index], right[index]
+    actual, expected = result["actual"], result["expected"]
+    matches = [i for i in range(len(source)) if source.startswith(actual, i)
+               and source[:i] + expected + source[i + len(actual):] == dest]
+    if source == dest or len(matches) != 1:
+        return None
+    start = sum(len(part) + 1 for part in left[:index]) + matches[0]
+    return [start, len(heard) - start - len(actual)]

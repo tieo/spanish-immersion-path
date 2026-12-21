@@ -6,8 +6,23 @@ function talkCard(root, fallback, resume) {
   let replacement;
   let language = resume?.language || "en-US", history = null, socket, call, scene = "ready", disposed = false;
   const btn = (key, label, cls = "") => `<button data-action="${key}" class="${cls}">${label}</button>`;
-  const pair = item => `<div class="dbpair"><div>You said<strong>${esc(item.heard)}</strong></div>
-    <div>Coach<strong>${esc(item.target)}</strong></div></div>`;
+  function pair({heard,target,span}) {
+    let a=esc(heard), b=esc(target);
+    const ipa=/^\[.+\]$/u.test(heard) && /^\/.+\/$/u.test(target);
+    if (ipa && span) {
+      // Offsets count Unicode code points, as in the audio checker.
+      const left=Array.from(heard.slice(1,-1)), right=Array.from(target.slice(1,-1));
+      const [start,end]=span;
+      const mark=word=>{
+        const stop=word.length-end;
+        return esc(word.slice(0,start).join(""))+"<b>"+esc(word.slice(start,stop).join(""))+
+          "</b>"+esc(word.slice(stop).join(""));
+      };
+      a="["+mark(left)+"]"; b="/"+mark(right)+"/";
+    }
+    return `<div class="dbpair"><div>${ipa?"":"You said"}<strong>${a}</strong></div>
+      <div>${ipa?"":"Coach"}<strong>${b}</strong></div></div>`;
+  }
   const timer = (c, delay) => {
     clearTimeout(c.watch);
     c.watch = setTimeout(() => { if (call === c) fail("connection timeout"); }, delay);

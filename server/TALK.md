@@ -16,7 +16,11 @@ analysis. Subscription setup begins at speech onset. Both checks use the same
 worker with separate ephemeral threads running concurrently. Each receives
 only the current recording and practice language. Both must identify the
 same word occurrence, syllable and pair of IPA sounds before a correction
-can be spoken. Only one listener generates the coaching cue. The app persists
+can be spoken. Only one listener generates the coaching cue.
+The comparison uses brackets for an estimated phonetic form and slashes for
+the phonemic target. The highlighted change is the agreed contrast. Other
+sounds provide context, not a detailed acoustic measurement. Historical
+respellings stay in their original notation. The app persists
 example words, a short phrase, a cue, count and focus in speech.db.
 Disconnecting closes the media tracks and cancels pending checks.
 
