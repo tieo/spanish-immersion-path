@@ -40,6 +40,39 @@ class TalkTest(unittest.TestCase):
 
 
 class VoiceTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_requested_current_audio_can_answer(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from server.call import Assessment
+
+        client = AsyncMock()
+        async with asyncio.TaskGroup() as group:
+            check = Assessment(client, group)
+            check.start(1)
+            await check.request(1)
+            await check.request(1)
+            client.cue.assert_not_awaited()
+            contrast = dict(phrase="product", heard="PROH-duct", target="PRAH-duct", cue="Open your jaw.")
+            await check.finish(1, contrast)
+            await check.finish(1, contrast)
+            await check.request(1)
+            client.cue.assert_awaited_once()
+            self.assertIn("PROH-duct", client.cue.await_args.args[0])
+            check.start(2)
+            await check.request(2)
+            check.start(3)
+            await check.finish(2, contrast)
+            await check.finish(3, "No specific difference confirmed.")
+            client.cue.assert_awaited_once()
+            await check.request(3)
+            self.assertEqual(client.cue.await_count, 2)
+            self.assertNotIn("PROH-duct", client.cue.await_args.args[0])
+            check.start(4)
+            await check.request(4)
+            check.stop()
+            await check.finish(4, contrast)
+            self.assertEqual(client.cue.await_count, 2)
+
     async def test_confirmation(self):
         from unittest.mock import AsyncMock, patch
         proposed = dict(phrase="my accent", heard="like bed", target="like cat",

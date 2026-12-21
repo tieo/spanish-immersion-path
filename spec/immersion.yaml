@@ -43,6 +43,7 @@ talk:
     audio: no recordings retained
   feedback_request: respond to the attempt, acknowledge uncertainty, give physical guidance when asked
   diagnosis: only attribute a mistake to the learner after acoustic confirmation
+  assessment: use the matching audio check for spoken feedback, abstain on missing or inconclusive evidence
   canvas:
     purpose: show whatever the session is explaining during speech
     content: draw and update named shapes, paths and labels, or use a specialized illustration

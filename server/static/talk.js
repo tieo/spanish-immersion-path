@@ -137,7 +137,7 @@ function talkCard(root, fallback, resume) {
             if (c.spoken || next.update) next.start();
           } catch { report("voice","Diagram unavailable"); }
         }
-        if (msg.correction && c && msg.turn===c.turn && !c.diagram?.update && !c.muted && !c.talking) { c.correction=msg.correction; c.unavailable=false; }
+        if (msg.correction && c && msg.turn===c.turn && !c.diagram?.update && !c.muted && (!c.talking || c.requested)) { c.correction=msg.correction; c.unavailable=false; }
         if (msg.turn===c?.turn && msg.checked && c) c.unavailable=false;
         if (msg.unavailable && c && msg.turn===c.turn) c.unavailable=true;
         draw();
@@ -145,21 +145,48 @@ function talkCard(root, fallback, resume) {
     };
     return ws;
   }
+  function submit(c,turn) {
+    c.submitted=true;
+    socket.send(JSON.stringify({turn:c.turn,text:(turn?.transcript||c.words).slice(-1200)}));
+    const pieces=c.blocks.splice(0), overflow=c.overflow;
+    c.overflow=false;
+    const duration=turn.end_ms-turn.start_ms;
+    if (overflow || !pieces.length || !(duration>0) || pieces.length*100+300<duration) {
+      socket.send("incomplete");
+      c.unavailable=true;draw();return;
+    }
+    const pcm=new Int16Array(pieces.length*1600);
+    pieces.forEach((piece,i)=>pcm.set(piece,i*1600));
+    if (socket.readyState===1) socket.send(pcm.buffer);
+  }
   function event(c, msg) {
     if (call!==c) return;
     if ((msg.type==="input_transcript.added" || (msg.type==="turn.created" && msg.turn?.role==="user")) && !c.muted) {
-      if (!c.talking) {
-        c.spoken=false; c.words="";
+      const created=msg.type==="turn.created";
+      if (!c.talking || (created && c.turnId && c.turnId!==msg.turn.id)) {
+        // A missing end event leaves no reliable boundary between recordings.
+        if (c.talking && !c.submitted) { c.blocks=[]; c.overflow=true; }
+        c.turnId=null; c.startMs=null;
+        c.spoken=false; c.words=""; c.submitted=false; c.requested=false;
         c.turn++;
         socket.send("onset");
         c.audio.muted=false;
         c.talking=true; c.caption=""; c.correction=null; scene="listening"; draw();
       }
+      if (created) { c.turnId=msg.turn.id; c.startMs=msg.turn.start_ms; }
       if(msg.type==="input_transcript.added" && msg.item?.text){
         c.words=(c.words+msg.item.text).slice(-1200);
         socket.send(JSON.stringify({turn:c.turn,delta:msg.item.text.slice(-1200)}));
       }
+    } else if (msg.type==="delegation.created" && c.turn && !c.requested && !c.spoken && !c.muted) {
+      // WebRTC can hold turn.done until the reply begins. The audio check
+      // must already have the recording before the voice can reply.
+      if (!c.turnId || msg.item?.user_bidi_turn_id!==c.turnId) return;
+      c.requested=true;
+      socket.send("assess");
+      if (!c.submitted) submit(c,{start_ms:c.startMs,end_ms:msg.offset_ms});
     } else if (msg.type==="output_transcript.added") {
+      if (!c.spoken && c.requested) socket.send("answered");
       c.spoken=true;
       c.diagram?.start();
       if (scene!=="speaking") {scene="speaking";c.caption="";draw();}
@@ -167,19 +194,9 @@ function talkCard(root, fallback, resume) {
       root.querySelector(".dbline").textContent=c.caption;
     } else if (msg.type==="turn.done") {
       if (msg.turn.role==="user") {
-        if (!c.talking || c.muted) return;
+        if (!c.talking || c.muted || (c.turnId && msg.turn.id!==c.turnId)) return;
         c.talking=false;
-        socket.send(JSON.stringify({turn:c.turn,text:(msg.turn.transcript||c.words).slice(-1200)}));
-        // Transcript events travel separately from the audio. Keep the
-        // entire buffered turn, including its onset during signalling delays.
-        const duration=msg.turn.end_ms-msg.turn.start_ms;
-        const pieces=c.blocks.splice(0);
-        const overflow=c.overflow;
-        c.overflow=false;
-        if (overflow || !(duration>0) || pieces.length*100+300<duration) {
-          c.unavailable=true;draw();return;
-        }
-        if (pieces.length && socket.readyState===1) socket.send(new Blob(pieces));
+        if (!c.submitted) submit(c,msg.turn);
       } else if (!c.talking) {scene=c.correction?"retry":"listening";draw();}
     } else if (msg.type==="error") fail("Voice channel error");
   }
@@ -264,7 +281,7 @@ function talkCard(root, fallback, resume) {
       const offer=await pc.createOffer();
       await pc.setLocalDescription(offer);
       if(call!==c)return;
-      const send=()=>{if(call===c)ws.send(JSON.stringify({sdp:offer.sdp,practice,canvas:true}))};
+      const send=()=>{if(call===c)ws.send(JSON.stringify({sdp:offer.sdp,practice,canvas:true,assessments:true}))};
       if(ws.readyState===1)send();else ws.onopen=send;
     } catch(e) {if(call===c)fail(e.name,e.name==="NotAllowedError"?"denied":"offline")}
   }

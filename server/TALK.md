@@ -10,7 +10,7 @@ ChatGPT subscription profile. The main app keeps its own database and
 needs no Codex credentials.
 
 The negotiated WebRTC connection carries live speech directly between
-the browser and the voice service. Each completed turn sends at most
+the browser and the voice service. Each turn sends at most
 20 seconds of microphone PCM to the private worker for separate Astra
 analysis. Pronunciation checks use ephemeral threads. The app persists
 example words, a short phrase, a cue, count and focus in speech.db.
@@ -43,10 +43,21 @@ A completed check records the model acknowledged by the analysis thread.
 This identifies the separate listener. The live WebRTC session returns no
 model identity. A practice suggestion is not evidence of a detected error.
 
+## Spoken feedback
+
+The voice is instructed to delegate pronunciation assessments. The browser
+matches the delegation to the active WebRTC turn ID and submits one sample
+at the delegation offset. Waiting for turn.done can deadlock because the
+voice may keep the user turn open until it starts speaking. Other turns
+submit on completion. Overlapping recordings without a known boundary,
+truncated samples and checks still pending after 15 seconds cannot support
+a spoken verdict. A new onset, mute or retry cancels the pending reply.
+A completed check without a confirmed difference leaves correctness unknown.
+Direct speech still depends on the voice following the delegation instruction.
+
 ## Live illustrations
 
-Speech travels directly over WebRTC. Codex forwards delegated answers to
-the realtime session. A second ephemeral Astra thread prepares during
+Speech travels directly over WebRTC. A second ephemeral Astra thread prepares during
 speech and gets the completed question, recent dialogue and current scene.
 Its output is a stream of data commands. The server validates each complete
 object before sending it. The browser builds SVG nodes and animates each

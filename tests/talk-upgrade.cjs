@@ -11,6 +11,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
       let peer;
+      const messages=[];
       let offers = 0, loads = 0, started = false;
       const src = file => fs.readFileSync("server/static/" + file, "utf8");
       const bundle = src("mouth.js") + "\n" + src("talk.js");
@@ -40,7 +41,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
           createMediaStreamSource() { return {connect: () => ({connect() {}})}; }
           createAnalyser() { return {getByteFrequencyData() {}}; }
         };
-        window.AudioWorkletNode = class {port = {}};
+        window.AudioWorkletNode = class {port = window.tap = {}};
         window.RTCPeerConnection = class {
           addTrack() {} close() {} setLocalDescription() {}
           createDataChannel() { return window.dc = {}; }
@@ -52,9 +53,12 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
           "bbbbbbbbbbbbbbbb" : "aaaaaaaaaaaaaaaa"}));
         ws.onMessage(m => {
           peer = ws;
+          messages.push(typeof m==="string"?m:"audio");
+          if (typeof m!=="string") return;
           if (m.startsWith("{") && JSON.parse(m).sdp) {
             offers++;
             assert.equal(JSON.parse(m).canvas,true);
+            assert.equal(JSON.parse(m).assessments,true);
           }
         });
       });
@@ -108,6 +112,27 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
         peer.send(JSON.stringify({turn:2,control:["pause"]}));
         await page.click("[data-action=speed]");
         assert.equal(await page.locator(".dbpair").count(),0);
+        await page.evaluate(() => {
+          const start=id=>emit({type:"turn.created",turn:{role:"user",id,start_ms:100}});
+          const ask=id=>emit({type:"delegation.created",item:{user_bidi_turn_id:id},offset_ms:1100});
+          start("lost");
+          for(let i=0;i<10;i++) tap.onmessage({data:new Int16Array(1600)});
+          start("overlap");
+          ask("overlap");
+          start("a");
+          for(let i=0;i<10;i++) tap.onmessage({data:new Int16Array(1600)});
+          ask("a"); ask("a");
+          start("b");
+          ask("a");
+          emit({type:"turn.done",turn:{role:"user",id:"a",start_ms:100,end_ms:3100}});
+          tap.onmessage({data:new Int16Array(1600)});
+          ask("b");
+          emit({type:"turn.done",turn:{role:"user",id:"b",start_ms:100,end_ms:3100}});
+          emit({type:"output_transcript.added",item:{text:"Uncertain."}});
+        });
+        await page.click("[data-action=speed]");
+        assert.deepEqual(messages.filter(m=>["assess","audio","onset","incomplete","answered"].includes(m)).slice(-11),
+          ["onset","onset","assess","incomplete","onset","assess","audio","onset","assess","incomplete","answered"]);
       }
       assert.equal(offers, mode === "cancel" ? 0 : 1);
       assert.equal(await page.evaluate(() => calls), offers);
