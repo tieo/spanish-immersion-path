@@ -18,6 +18,10 @@ test("hands free cue, timed movements, interruption and phone layout", async () 
     },[plan,language]);
     const tongue = () => page.locator(".tongue").getAttribute("d");
     const plan = {word:"accent",ipa:"ˈæk.sɛnt",focus:"æ",view:"mouth"};
+    await mount({word:"papa",ipa:"ˈpa.pa",focus:"a",focusIndex:3,view:"mouth"});
+    await page.clock.runFor(1300);
+    assert.deepEqual(await page.locator(".bipa span").evaluateAll(nodes=>nodes.map(n=>n.dataset.active)),
+      ["false","false","false","true"]);
     await mount(plan);
     const rest = await tongue();
     await page.clock.runFor(300);

@@ -44,6 +44,12 @@ talk:
   feedback_request: respond to the attempt, acknowledge uncertainty, give physical guidance when asked
   diagnosis: only attribute a mistake to the learner after acoustic confirmation
   assessment: use the matching audio check for spoken feedback, abstain on missing or inconclusive evidence
+  feedback_turn:
+    request_and_result: join in either order and publish once for the current attempt
+    evidence: speech, highlighting and target animation use the same confirmed IPA span
+    repeat: a requested check needs no new drawing request
+    cancel_or_timeout: late findings enter history only
+    receipt: record a rendered comparison only after the browser confirms its layout
   listeners: two parallel independent checks of current audio must agree on word, occurrence, syllable and sound contrast
   canvas:
     purpose: show whatever the session is explaining during speech

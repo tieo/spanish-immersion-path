@@ -12,8 +12,9 @@ class TalkTest(unittest.TestCase):
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
         result = dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
-        sounds.record("en-US", result)
-        sounds.record("en-US", result)
+        sounds.complete("a", 1, "en-US", result)
+        sounds.complete("a", 1, "en-US", result)
+        sounds.complete("a", 2, "en-US", result)
         item, = sounds.history("en-US")
         self.assertEqual(item["occurrences"], 2)
         with self.assertRaises(ValueError):
@@ -139,7 +140,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
-        sounds.record("en-US", dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider."))
+        sounds.complete("a", 1, "en-US", dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider."))
         ws = AsyncMock()
         ws.receive_text.return_value = "not ready"
         with patch.object(coach, "session", fake_session):
@@ -394,13 +395,14 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
             return dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
 
         async def sent(message):
-            if message.get("checked"):
+            if message.get("correction") or message.get("checked"):
                 received.append(message)
-                if message["turn"] == 3:
+                if message.get("checked") and message["turn"] == 3:
                     incoming.put_nowait({"type":"websocket.disconnect"})
 
         async def prepare(board, turn, *args):
-            board.scene = {"word": "accent"}
+            board.subject = "accent"
+            board.scene = {"word": board.subject}
         async def receive():
             if sounds.db.execute("select 1 from pronunciation_checks where turn=3 and status='checking'").fetchone():
                 third.set()
@@ -414,7 +416,8 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
                 patch("server.canvas.Board.run", prepare):
             await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer", canvas=True)), 2)
         self.assertEqual(samples, [1, 3])
-        self.assertEqual([(m["turn"], "correction" in m) for m in received], [(1,False),(3,True)])
+        self.assertEqual([m["turn"] for m in received if m.get("checked")], [1, 3])
+        self.assertEqual([m["turn"] for m in received if m.get("correction")], [3])
         self.assertEqual(sounds.history("en-US")[0]["occurrences"], 2)
         client.cue.assert_not_awaited()
 

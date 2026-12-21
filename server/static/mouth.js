@@ -197,7 +197,8 @@ function mouthDiagram(plan, language, slow) {
   marker.className="vowelTarget";$(".plot").append(marker);
   // Keep the focus still during the explanation. One motion from rest
   // illustrates the target. Custom demonstrations supply their own timing.
-  const demo=[{sound:plan.focus,ms:1200}];
+  const focusIndex=plan.focusIndex??sounds.indexOf(plan.focus);
+  const demo=[{sound:plan.focus,index:focusIndex,ms:1200}];
   let pending=plan.view==="mouth";
   const start=()=>{
     if(!pending)return;
@@ -205,7 +206,7 @@ function mouthDiagram(plan, language, slow) {
     current=pose("ə");
     animate(plan.frames||demo);
   };
-  mark(plan.focus,sounds.indexOf(plan.focus));
+  mark(plan.focus,focusIndex);
   draw(current,plan.focus);
   return {root,start,control(action,ms){
     if(action==="replay" && !disposed){pending=plan.view==="mouth";start()}

@@ -152,10 +152,18 @@ function talkCard(root, fallback, resume) {
             if (c.spoken || next.update) next.start();
           } catch { report("voice","Diagram unavailable"); }
         }
-        if (msg.correction && c && msg.turn===c.turn && !c.diagram?.update && !c.muted && (!c.talking || c.requested)) { c.correction=msg.correction; c.unavailable=false; }
+        const comparison=msg.correction && c && msg.turn===c.turn && !c.muted &&
+          !c.diagram?.update && (!c.talking || c.requested);
+        if (comparison) { c.correction=msg.correction; c.unavailable=false; }
         if (msg.turn===c?.turn && msg.checked && c) c.unavailable=false;
         if (msg.unavailable && c && msg.turn===c.turn) c.unavailable=true;
         draw();
+        if (comparison && msg.receipt) {
+          const pair=root.querySelector(".dbpair");
+          if (pair?.getClientRects().length && !pair.closest("details:not([open])")) {
+            ws.send(JSON.stringify({rendered:c.turn}));
+          } else report("voice","Comparison hidden after render");
+        }
       } catch { if(socket===ws) fail("Invalid voice response"); }
     };
     return ws;

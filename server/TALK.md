@@ -48,6 +48,10 @@ the subscriber's voice setting.
 
 The pronunciation_checks table records audio duration and outcome per turn.
 A completed check records the model acknowledged by the analysis thread.
+For a confirmed contrast, finding holds the original IPA, changed range and
+cue. It commits with the practice count, once per call and turn. The rendered
+timestamp records the browser's acknowledgment of a laid out comparison.
+A missing timestamp means display is unverified, including on older tabs.
 This identifies the separate listener. The live WebRTC session returns no
 model identity. A practice suggestion is not evidence of a detected error.
 
@@ -63,6 +67,8 @@ transcript and turn number instead of waiting for a browser request. Other turns
 submit on completion. Overlapping recordings without a known boundary,
 truncated samples and checks still pending after 15 seconds cannot support
 a spoken verdict. A new onset, mute or retry cancels the pending reply.
+The active turn joins the request and finding in either order. The first
+outcome closes the spoken decision. A late check still enters history.
 A completed check without a confirmed difference leaves correctness unknown.
 Direct speech still depends on the voice following the delegation instruction.
 
@@ -93,8 +99,11 @@ For automatic speech references set SIP_IPA_EN and SIP_IPA_ES to local
 copies of the en_US and es_ES tab-separated word lists from
 [ipa-dict](https://github.com/open-dict-data/ipa-dict). A named word can
 appear before the learner finishes speaking. Its first dictionary reading
-is a reference. The separate acoustic listener returns a confirmed contrast
-to history and the current matching exercise without a second reply. A quick
+is a reference. A requested comparison uses the confirmed IPA range for
+speech, highlighting and the target pose. A bare repeat needs no drawing
+request. Without a delegation, only an explicitly selected exercise or a
+matching subject introduced this turn can show a comparison. Retaining
+a drawing across turns never carries that permission forward. A quick
 retry leaves the active check running and replaces any queued sample.
 Late results go to history only.
 

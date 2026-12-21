@@ -166,6 +166,7 @@ class Display:
                 await self.ws.send_json({"visual": visual, "turn": number})
             if self.board:
                 self.board.scene = visual
+                self.board.subject = word
             self.shown = word
 
 
@@ -206,6 +207,61 @@ class LegacyReferences:
             self.completed = (self.index, self.buffer)
             self.buffer = ""
             self.index += 1
+
+
+class Presentation:
+    """Adapt one comparison to the display capabilities negotiated for this call."""
+
+    def __init__(self, display, legacy, practice):
+        self.display, self.legacy, self.practice = display, legacy, practice
+
+    @property
+    def simple(self):
+        return self.legacy is not None and self.legacy.enabled
+
+    def exercise(self, number):
+        # A retained picture supplies visual context, never evidence that
+        # the learner requested a check of the same word on a later turn.
+        if self.simple:
+            return (self.legacy.display.shown or self.practice) if self.legacy.active == number else None
+        board = self.display.board
+        return board.subject or self.practice
+
+    async def show(self, number, finding):
+        message = {"turn": number, "correction": finding, "receipt": True}
+        board = self.display.board
+        board.interrupt()
+        # Pre-canvas tabs place feedback inside the collapsed transcript
+        # when sent a diagram. Their renderer cannot be replaced mid-call.
+        if not self.simple:
+            visual = target_diagram(finding)
+            if visual:
+                message["visual"] = board.scene = visual
+            elif board.scene:
+                message["control"] = ["clear"]
+                board.scene = None
+        await self.display.ws.send_json(message)
+
+
+def target_diagram(finding):
+    # A dictionary's first stressed vowel may have nothing to do with
+    # the contrast. Illustrate only a sound inside the confirmed segment.
+    if not finding.get("span"):
+        return None
+    ipa = finding["target"][1:-1]
+    start, tail = finding["span"]
+    change = ipa[start:len(ipa) - tail]
+    focus = next((sound for sound in change if sound in SOUNDS), None)
+    if focus is None:
+        return None
+    try:
+        diagram = command("show_mouth", dict(word=finding["phrase"], ipa=ipa, focus=focus))
+        diagram["focusIndex"] = sum(s in SOUNDS for s in ipa[:start])
+        return diagram
+    except ValueError:
+        # Valid IPA can include marks outside the mouth renderer's inventory.
+        log.warning("Comparison has no supported mouth diagram")
+        return None
 
 
 class DrawingTools:

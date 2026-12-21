@@ -170,7 +170,7 @@ async def illustrate(context, emit):
 class Board:
     def __init__(self, ws, group, language):
         self.ws, self.group, self.language = ws, group, language
-        self.scene = self.task = None
+        self.scene = self.task = self.subject = None
         self.recent = []
         self.generation = 0
         self.accepting = False
@@ -188,6 +188,7 @@ class Board:
         self.interrupt()
         self.accepting = True
         self.turn = turn
+        self.subject = None
         self.ready = asyncio.Event()
         self.task = self.group.create_task(self.run(turn, self.generation, self.ready))
 
@@ -236,3 +237,5 @@ class Board:
             payload = {"visual": updated, "edit": cmd[0] in ("edit", "remove", "zoom")}
         await self.ws.send_json(dict(payload, turn=turn))
         self.scene = updated
+        if "visual" in payload or updated is None:
+            self.subject = (updated or {}).get("word")

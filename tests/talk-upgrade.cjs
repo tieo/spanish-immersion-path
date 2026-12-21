@@ -91,7 +91,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
           emit({type:"output_transcript.added",item:{text:"Accent."}});
         });
         const correction = {phrase:"accent",heard:"[ˈɛk.sɛnt]",target:"/ˈæk.sɛnt/",span:[1,6],cue:"Open wider."};
-        peer.send(JSON.stringify({turn:1,checked:true,correction}));
+        peer.send(JSON.stringify({turn:1,checked:true,correction,receipt:true}));
         await page.waitForSelector(".dbpair",{timeout:2000});
         assert.match(await page.locator(".dbpair").innerText(),/ɛ[\s\S]*æ/);
         assert.doesNotMatch(await page.locator(".dbpair").innerText(),/You said|Coach/);
@@ -147,6 +147,7 @@ test("a stale Talk tab upgrades before starting one call and shows IPA during sp
           emit({type:"output_transcript.added",item:{text:"Uncertain."}});
         });
         await page.click("[data-action=speed]");
+        assert.equal(messages.filter(m=>m===JSON.stringify({rendered:1})).length,1);
         assert.deepEqual(messages.filter(m=>["assess","audio","onset","incomplete","answered"].includes(m)).slice(-11),
           ["onset","onset","assess","incomplete","onset","assess","audio","onset","assess","incomplete","answered"]);
       }
