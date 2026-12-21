@@ -29,13 +29,36 @@ class Turn:
         )
 
 
+def explanation(reason):
+    if reason == "no_difference":
+        return "Neither check picked up a clear difference in this recording."
+    if reason == "unclear_audio":
+        return "Both checks found the recording too unclear to assess."
+    if reason == "one_listener":
+        return "Only one check detected a possible difference, so it remains unconfirmed."
+    if reason == "different_occurrence":
+        return "The checks flagged different repetitions of the word."
+    if reason == "different_word":
+        return "The checks flagged different words."
+    if reason in ("different_syllable", "different_syllables"):
+        return "The checks could not agree on the syllable."
+    if reason.startswith("different_"):
+        return "The checks disagreed on which pronunciation difference they heard."
+    if reason in ("unsupported_ipa", "unaligned_ipa"):
+        return "The phonetic transcription failed validation, so a comparison is unavailable."
+    if reason == "unsupported_rhotic":
+        return "This check cannot reliably assess that R sound."
+    if reason in ("uncertain", "insufficient_evidence"):
+        return "There was insufficient evidence for a reliable comparison."
+    return "The audio check was unavailable."
+
+
 def speech(result):
     if not isinstance(result, dict):
         return (
-            "Audio check finished without a verdict. Say only that you could not verify "
-            "a difference on this attempt, in the conversation language. If useful, ask "
-            "for one natural repeat. No assessment of closeness, clarity or correctness. "
-            "No encouragement, introduction or technical advice. " + result
+            "Convey only this outcome in one short sentence in the conversation language. "
+            "Then stop. No repeat request, follow-up, grade, or advice. Never infer "
+            "correctness or a specific mistake. " + explanation(result)
         )
     data = {key: result[key] for key in coach.FIELDS}
     if result.get("span"):

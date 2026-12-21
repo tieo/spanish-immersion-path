@@ -56,28 +56,33 @@ class Sounds:
             primary key(call_id, turn))""")
 
         columns = {row["name"] for row in self.db.execute("pragma table_info(pronunciation_checks)")}
-        for column in ("finding", "rendered"):
+        for column in ("finding", "rendered", "reason", "primary_outcome", "verifier_outcome"):
             if column not in columns:
                 self.db.execute(f"alter table pronunciation_checks add column {column} text")
 
-    def check_status(self, call_id, turn, status, audio_ms=None, *, language=None, finding=None):
+    def check_status(self, call_id, turn, status, audio_ms=None, *, language=None, check=None):
         # A listener's terminal result and the practice count commit together.
         # A replay cannot count the same sample twice or overwrite its evidence.
-        model = coach.MODEL if status in ("correction", "no confirmed contrast") else None
+        model = coach.MODEL if check else None
+        finding = check.finding if check else None
         with self.db:
-            changed = self.db.execute("""insert into pronunciation_checks(call_id,turn,status,audio_ms,model,finding)
-                values (?,?,?,?,?,?) on conflict(call_id,turn) do update set
+            changed = self.db.execute("""insert into pronunciation_checks
+                (call_id,turn,status,audio_ms,model,finding,reason,primary_outcome,verifier_outcome)
+                values (?,?,?,?,?,?,?,?,?) on conflict(call_id,turn) do update set
                 status=excluded.status, audio_ms=coalesce(excluded.audio_ms,audio_ms),
-                model=excluded.model, finding=excluded.finding
+                model=excluded.model, finding=excluded.finding, reason=excluded.reason,
+                primary_outcome=excluded.primary_outcome, verifier_outcome=excluded.verifier_outcome
                 where pronunciation_checks.model is null""",
                 (call_id, turn, status, audio_ms, model,
-                 json.dumps(finding, ensure_ascii=False) if finding else None)).rowcount
+                 json.dumps(finding, ensure_ascii=False) if finding else None,
+                 check.reason if check else None, check.primary if check else None,
+                 check.verifier if check else None)).rowcount
             if changed and finding:
                 self._record(language, finding)
 
-    def complete(self, call_id, turn, language, finding):
-        status = "correction" if finding else "no confirmed contrast"
-        self.check_status(call_id, turn, status, language=language, finding=finding)
+    def complete(self, call_id, turn, language, check):
+        status = "correction" if check.finding else "no confirmed contrast"
+        self.check_status(call_id, turn, status, language=language, check=check)
 
     def rendered(self, call_id, turn):
         with self.db:
@@ -201,10 +206,9 @@ async def converse(ws, sounds, language, offer):
                 return
             sounds.complete(client.voice, number, language, result)
             message = {"turn": number, "checked": True}
-            if result:
+            if result.finding:
                 message["history"] = sounds.history(language)
-            await assessment.finish(number, result or "No specific difference confirmed. "
-                                    "This does not establish correctness.", presentation.exercise(number))
+            await assessment.finish(number, result.finding or result.reason, presentation.exercise(number))
             await ws.send_json(message)
 
         # A quick retry must not starve the listener. Bound the backlog to

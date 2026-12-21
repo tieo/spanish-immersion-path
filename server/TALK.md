@@ -48,6 +48,10 @@ the subscriber's voice setting.
 
 The pronunciation_checks table records audio duration and outcome per turn.
 A completed check records the model acknowledged by the analysis thread.
+The primary_outcome and verifier_outcome fields record each listener's
+decision. The reason field records why the pair passed or stopped, including
+the first disagreement or an IPA validation failure. Older checks without
+these fields have an unknown cause. Only confirmed contrasts retain IPA.
 For a confirmed contrast, finding holds the original IPA, changed range and
 cue. It commits with the practice count, once per call and turn. The rendered
 timestamp records the browser's acknowledgment of a laid out comparison.
@@ -70,6 +74,7 @@ a spoken verdict. A new onset, mute or retry cancels the pending reply.
 The active turn joins the request and finding in either order. The first
 outcome closes the spoken decision. A late check still enters history.
 A completed check without a confirmed difference leaves correctness unknown.
+The coach explains the reason briefly and leaves the next attempt to the learner.
 Direct speech still depends on the voice following the delegation instruction.
 
 ## Live illustrations

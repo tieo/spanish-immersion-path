@@ -7,14 +7,18 @@ from server import coach
 from server.call import Sounds
 
 
+def confirmed(result):
+    return coach.Check("confirmed", "contrast", "contrast", result)
+
+
 class TalkTest(unittest.TestCase):
     def test_isolated_history(self):
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
         result = dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
-        sounds.complete("a", 1, "en-US", result)
-        sounds.complete("a", 1, "en-US", result)
-        sounds.complete("a", 2, "en-US", result)
+        sounds.complete("a", 1, "en-US", confirmed(result))
+        sounds.complete("a", 1, "en-US", confirmed(result))
+        sounds.complete("a", 2, "en-US", confirmed(result))
         item, = sounds.history("en-US")
         self.assertEqual(item["occurrences"], 2)
         with self.assertRaises(ValueError):
@@ -94,9 +98,9 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         def done(thread):
             return {"method":"turn/completed", "params":{"threadId":thread, "turn":{"status":"completed"}}}
 
-        contrast = dict(phrase="accent", actual="ɛ", expected="æ", occurrence=2, syllable=1, syllables=2, rhotic=False)
+        contrast = dict(outcome="contrast", phrase="accent", actual="ɛ", expected="æ", occurrence=2, syllable=1, syllables=2, rhotic=False)
         advice = dict(contrast, heard="ˈɛk.sɛnt", target="ˈæk.sɛnt", cue="Open wider.")
-        uncertain = dict(phrase="", actual="", expected="", occurrence=0, syllable=0, syllables=0, rhotic=False)
+        uncertain = dict(outcome="uncertain", phrase="", actual="", expected="", occurrence=0, syllable=0, syllables=0, rhotic=False)
         for change in [{}, dict(phrase="other"), dict(actual="e"), dict(expected="a"),
                        dict(occurrence=1), dict(syllable=2), uncertain]:
             with self.subTest(change=change):
@@ -111,7 +115,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
                 worker.read.side_effect = receive
                 result = await coach.judge("en-US", bytes(6400), worker)
-                self.assertEqual(result, None if change else dict(phrase="accent", heard="[ˈɛk.sɛnt]", target="/ˈæk.sɛnt/", cue=advice["cue"], span=[1,6]))
+                self.assertEqual(result.finding, None if change else dict(phrase="accent", heard="[ˈɛk.sɛnt]", target="/ˈæk.sɛnt/", cue=advice["cue"], span=[1,6]))
                 first, second = [c.kwargs for c in worker.send.await_args_list]
                 self.assertNotEqual(first["threadId"], second["threadId"])
                 self.assertEqual(first["input"], second["input"])
@@ -140,7 +144,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
-        sounds.complete("a", 1, "en-US", dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider."))
+        sounds.complete("a", 1, "en-US", confirmed(dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")))
         ws = AsyncMock()
         ws.receive_text.return_value = "not ready"
         with patch.object(coach, "session", fake_session):
@@ -237,7 +241,8 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(sounds.db.close)
         for status in ("no audio received", "checking", "cancelled"):
             sounds.check_status("test", 1, status, 1500 if status == "checking" else None)
-        sounds.check_status("test", 2, "no confirmed contrast", 1700)
+        sounds.check_status("test", 2, "checking", 1700)
+        sounds.complete("test", 2, "en-US", coach.Check("uncertain", "uncertain", "uncertain"))
         rows = sounds.db.execute("select status,audio_ms,model from pronunciation_checks order by turn")
         self.assertEqual(list(map(tuple,rows)), [
             ("cancelled", 1500, None), ("no confirmed contrast", 1700, coach.MODEL)])
@@ -274,7 +279,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         result = dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
-        with patch.object(coach, "session", session), patch.object(coach, "judge", AsyncMock(return_value=result)):
+        with patch.object(coach, "session", session), patch.object(coach, "judge", AsyncMock(return_value=confirmed(result))):
             await asyncio.wait_for(converse(ws, sounds, "en-US", dict(sdp="offer")), 2)
         client.setup.assert_awaited_once()
         self.assertEqual(sounds.history("en-US")[0]["phrase"], "accent")
@@ -349,7 +354,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(visuals.reference.cache_clear)
         with patch("server.canvas.Board.run", AsyncMock()), patch.object(coach, "session", session), patch.dict(visuals.LEXICONS,
                 {"en-US": "product\t/ˈpɹɑdʌkt/\n".encode()}), patch.object(
-                    coach, "judge", AsyncMock(side_effect=[None, result])):
+                    coach, "judge", AsyncMock(side_effect=[coach.Check("uncertain", "uncertain", "uncertain"), confirmed(result)])):
             offer = dict(sdp="offer", canvas=modern, assessments=modern)
             await asyncio.wait_for(converse(ws, sounds, "en-US", offer), 2)
         messages = [call.args[0] for call in ws.send_json.await_args_list]
@@ -392,7 +397,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
         async def judge(language, pcm, worker):
             samples.append(pcm[0])
-            return dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider.")
+            return confirmed(dict(phrase="accent", heard="like bed", target="like cat", cue="Open wider."))
 
         async def sent(message):
             if message.get("correction") or message.get("checked"):

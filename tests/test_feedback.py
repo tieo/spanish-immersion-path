@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from server import canvas, visuals
+from server import canvas, coach, visuals
 from server.call import Sounds
 from server.feedback import Assessment, speech
 
@@ -90,12 +90,46 @@ class FeedbackTest(unittest.IsolatedAsyncioTestCase):
                                              target="/ˈpa.pa/", span=[5, 0]))
         self.assertEqual((visual["focus"], visual["focusIndex"]), ("a", 3))
 
+    def test_no_contrast_keeps_the_reason_and_both_votes(self):
+        sounds = Sounds(":memory:")
+        self.addCleanup(sounds.db.close)
+        vote = dict(outcome="contrast", phrase="product", occurrence=1, syllable=1,
+                    syllables=2, actual="oʊ", expected="ɑ", rhotic=False)
+        primary = dict(vote, heard="ˈpɹoʊ.dʌkt", target="ˈpɹɑ.dʌkt", cue="Open.")
+        silent = dict(outcome="unclear_audio")
+        same = dict(outcome="no_difference")
+        cases = [
+            (same, same, "no_difference"),
+            (silent, silent, "unclear_audio"),
+            (same, silent, "insufficient_evidence"),
+            (primary, same, "one_listener"),
+            (silent, vote, "one_listener"),
+            (primary, dict(vote, occurrence=2), "different_occurrence"),
+            (primary, dict(vote, actual="ɛ"), "different_actual"),
+            (dict(primary, heard="pro-duct"), vote, "unsupported_ipa"),
+            (dict(primary, heard="ˈpɹoʊdʌkt"), vote, "unaligned_ipa"),
+        ]
+        for number, (a, b, reason) in enumerate(cases, 1):
+            with self.subTest(reason=reason):
+                check = coach.reconcile("en-US", a, b)
+                self.assertIsNone(check.finding)
+                sounds.complete("a", number, "en-US", check)
+                row = sounds.db.execute("""select reason, primary_outcome, verifier_outcome, finding
+                    from pronunciation_checks where turn=?""", (number,)).fetchone()
+                self.assertEqual(tuple(row), (reason, a["outcome"], b["outcome"], None))
+                self.assertIn("No repeat request", speech(check.reason))
+        self.assertEqual(sounds.history("en-US"), [])
+        self.assertEqual(coach.reconcile("es", primary, dict(vote, rhotic=True)).reason,
+                         "different_rhotic")
+        self.assertEqual(coach.reconcile("es", primary, dict(vote, phrase="otro", rhotic=True)).reason,
+                         "different_word")
+
     def test_persistent_evidence_and_receipt_are_scoped_to_the_call(self):
         sounds = Sounds(":memory:")
         self.addCleanup(sounds.db.close)
         sounds.check_status("a", 1, "checking", 7000)
-        sounds.complete("a", 1, "en-US", FINDING)
-        sounds.complete("a", 1, "en-US", None)
+        sounds.complete("a", 1, "en-US", coach.Check("confirmed", "contrast", "contrast", FINDING))
+        sounds.complete("a", 1, "en-US", coach.Check("uncertain", "uncertain", "uncertain"))
         sounds.rendered("b", 1)
         row = sounds.db.execute("select * from pronunciation_checks").fetchone()
         self.assertEqual(json.loads(row["finding"]), FINDING)
