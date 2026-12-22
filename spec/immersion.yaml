@@ -4,10 +4,74 @@ identity:
   preserved: [start_url, scope, deck_names, note_types, database, session_ids, storage_keys]
   on_open: preserve_current_unit_and_progress
 talk:
-  status: design_review
+  status: approved
   languages: [es, en-US]
   input: microphone_audio
   preferred_output: native_audio
   interruption: cancel_pending_reply_and_stop_playback
   uncertain_contrast: withhold_correction
   recurrence: isolated_by_language
+  design: B with the slowdown control from C
+  billing: ChatGPT subscription only
+  idle:
+    language: load that language's history and focus
+    start: request microphone on tap and negotiate WebRTC
+    other_assistant: preserve Spanish prompt and result flow
+  call:
+    speech: interrupt coach and start next turn
+    slow_down: ask voice to repeat slowly and maintain slower pace
+    normal_speed: restore usual pace
+    mute: disable microphone and discard buffered samples
+    unmute: resume capture
+    correction: keep acoustic comparisons in history without a second spoken turn
+    retry: keep microphone open, clear previous comparison on new response
+    end_or_navigate: release audio, microphone, signalling and analysis
+    failure: stop capture and offer reconnect
+  history:
+    focus: toggle a sound for the next call
+    practise_now: start a call about that sound
+    back: return to ready
+  controls:
+    activate: tap, click, Enter or Space
+    tab: native focus order
+    select: native keyboard and touch, Escape dismisses without change
+    otherwise: native browser behaviour with no call action
+  transcript:
+    store: private speech database
+    utterance: save both speakers by call, language and time
+    interruption: retain partial text until the final transcript replaces it
+    audio: no recordings retained
+  feedback_request: respond to the attempt, acknowledge uncertainty, give physical guidance when asked
+  diagnosis: only attribute a mistake to the learner after acoustic confirmation
+  assessment: use the matching audio check for spoken feedback, abstain on missing or inconclusive evidence
+  feedback_turn:
+    request_and_result: join in either order and publish once for the current attempt
+    evidence: speech, highlighting and target animation use the same confirmed IPA span
+    repeat: a requested check needs no new drawing request
+    cancel_or_timeout: late findings enter history only
+    receipt: record a rendered comparison only after the browser confirms its layout
+  listeners: two parallel independent checks of current audio must agree on word, occurrence, syllable and sound contrast
+  canvas:
+    purpose: show whatever the session is explaining during speech
+    content: draw and update named shapes, paths and labels, or use a specialized illustration
+    time: animate movement, rotation, scaling and opacity, zoom, pause, seek, resume or replay
+    conversation: keep the current scene across interruptions, let the session replace or clear it
+    pacing: slow down replays the scene at reduced speed, normal restores speed
+    independence: speech continues if drawing is slow or unavailable
+    comparison: show phonetic [estimate] and phonemic /target/ side by side without labels, highlight the differing sounds, and demonstrate them aloud
+    history: preserve the recorded notation for older entries without reconstructing missing audio
+    feedback: show a confirmed contrast beside its matching exercise only, keep unrelated results in history
+    controls: hands free, no view selection
+  pronunciation_tools:
+    scope: previews of target sounds during a call, never measurements of the learner
+    default: automatically show a named target and its IPA with one mouth movement, including stress marks
+    alternate: a spoken request for vowel comparison shows the vowel chart
+    coach: select view, sequence sounds, set timing, override articulators and hold a pose
+    controls: no diagram interaction required or offered
+    speech: one short physical cue or direct answer, then wait for the learner
+    transcript: keep the spoken explanation collapsed until expanded even while waiting for a visual
+    compatibility: tabs with only speech onset and audio receive references from the matching server transcript
+    slow_down: change animation speed as well as speech
+    speech_or_stop: retain the illustration through speech, discard pending tool replies on interruption
+    missing_or_invalid: continue the voice conversation and transcript
+    other_inputs: native controls and scrolling, no microphone actions

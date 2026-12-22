@@ -1,0 +1,64 @@
+#duet{--mint:#69dfbb;--gold:#ffbf78; text-align:center}
+#duet .dbrow{display:flex;align-items:center;justify-content:center;gap:8px}
+#duet select{font:inherit;font-weight:600;background:var(--bg);color:var(--text);border:none;max-width:70%;height:44px}
+#duet button{font-size:15px}
+#duet .dbtop{justify-content:space-between}
+#duet .dblink{color:var(--accent);border:0;background:none;padding:10px 6px}
+#duet .dbstage{min-height:316px;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:16px 0}
+#duet .dbwave{height:66px;display:flex;align-items:center;gap:4px;color:var(--mint)}
+#duet .dbwave i{background:currentColor;width:4px;border-radius:4px}
+#duet .dbline{font-size:30px;font-weight:550;letter-spacing:-.03em;margin:15px auto;max-width:400px;line-height:1.2;text-wrap:balance}
+#duet .dbpair{display:flex;width:min(100%,360px);margin:7px auto 10px}
+#duet .dbpair div{flex:1;color:#afb5c6;font-size:14px}
+#duet .dbpair div+div{padding-left:12px;border-left:1px solid var(--line)}
+#duet .dbpair strong{display:block;font-weight:500;color:var(--text);font-size:25px}
+#duet b{color:var(--mint);font-weight:650}
+#duet .dbpair div:first-child b{color:var(--gold)}
+#duet .dbgo{background:var(--mint);color:#08241b;border:0;font-weight:650}
+#duet .dbend{color:#ffa092}
+#duet .dbcontrols{border-top:1px solid var(--line);padding-top:16px}
+#duet .dbcontrols button{min-height:48px;flex:auto;padding-inline:8px}
+#duet summary{cursor:pointer;color:#aab1c4;padding:14px}
+#duet a{color:var(--accent)}
+#duet .dbpair div{min-width:0}
+#duet .dbstage,#duet .dbpair strong{overflow-wrap:anywhere}
+#duet .dbcontrols{flex-wrap:wrap}
+#duet .dbwave{max-width:100%}
+#duet .exercise{border-top:1px solid var(--line);padding:12px 0}
+#duet .exercise button{margin:4px}
+#duet button[aria-pressed=true]{border-color:var(--mint)}
+/* Pronunciation diagrams */
+
+.bmouth{width:min(100%,356px)}
+.bmouth .bipa{display:flex;align-items:end;justify-content:center;gap:0}
+.bmouth svg{display:block;width:100%;height:215px;margin-top:8px}
+
+#duet .vowels{width:min(100%,348px);text-align:center;--dim:#aab4c9}
+#duet .vowels .plot{position:relative;width:100%;height:201px;margin:6px auto}
+#duet .vowels svg{width:100%;height:100%;display:block}
+#duet .vowels .axis{position:absolute;color:var(--dim);font-size:13px;transform:translateX(-50%);top:0}
+#duet .vowels span.point{white-space:nowrap;width:max-content;background:#19202c;border-radius:20px;position:absolute;transform:translate(-50%,-50%);color:var(--dim);display:flex;align-items:center;gap:5px;height:44px;padding-right:2px;font-size:14px}
+#duet .vowels .point i{display:grid;place-items:center;font-style:normal;width:33px;height:33px;border:1px solid #495269;border-radius:50%;background:#1b2130;font-size:22px;line-height:1;color:#dae2f3}
+#duet .vowels .point.target{color:var(--ink);font-weight:600}
+#duet .vowels .target i{color:inherit;border-color:currentColor}
+#duet .vowels .point[data-active=true] i{background:var(--ink);color:#101920;border-color:var(--ink);outline:4px solid color-mix(in srgb,var(--ink) 16%,transparent)}
+#duet .vowels output{font-size:16px;line-height:24px;color:var(--dim)}
+
+#duet .bipa{flex-wrap:wrap;line-height:1.15;font-size:clamp(23px,9vw,38px);align-items:baseline;color:#929bad}
+#duet .bmouth > .target{font-size:23px;margin:6px auto;overflow-wrap:anywhere}
+#duet .bmouth [hidden]{display:none}
+#duet .bmouth .vowels svg{margin:0}
+#duet .bmouth .vowels{margin:auto}
+#duet .bmouth .vowels span.point{font-size:14px;padding:0 3px 0 0}
+#duet .dbstage details{width:100%;max-width:390px}
+#duet .dbstage details .dbline{font-size:17px}
+#duet .dbstage:has(.bmouth) .dbwave{display:none}
+.vowelTarget{position:absolute;transform:translate(-50%,-50%);background:var(--mint);color:#08241b;border-radius:50%;width:32px;line-height:32px;font-size:21px}
+#duet .bipa span{color:var(--text)}
+#duet .bipa span[data-active=true]{color:var(--mint);font-weight:650}
+#duet .vowels .point[data-active=true]{color:var(--ink)}
+#duet .liveScene{width:min(100%,480px);display:block;margin:10px auto}
+#duet .liveScene text{font:500 16px system-ui,sans-serif}
+#duet .liveScene *{transform-box:fill-box;transform-origin:center}
+#duet .dbstage:has(.liveScene) .dbwave{display:none}
+#duet .dbfeedback{max-width:100%;width:min(100%,360px)}
