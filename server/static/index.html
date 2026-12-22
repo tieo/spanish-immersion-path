@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Español</title>
+<title>Immersion</title>
 <meta name="theme-color" content="#0f1117">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/static/icon-192.png">
@@ -142,6 +142,18 @@
 <main id="app"><div class="spin"></div></main>
 <nav><button data-tab="next">Next</button><button data-tab="stats">Stats</button></nav>
 <script>
+// What goes wrong in the page reaches the server (/api/report), which passes it on to
+// GlitchTip. One report per message, so an error repeating in a loop is sent once.
+const reported = new Set();
+function report(kind, message, stack = "") {
+  const key = kind + message;
+  if (reported.has(key)) return;
+  reported.add(key);
+  fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, message: String(message), stack: String(stack || ""), url: location.href }) }).catch(() => {});
+}
+addEventListener("error", e => report("error", e.message || "script error", e.error && e.error.stack));
+addEventListener("unhandledrejection", e => report("rejection", e.reason && e.reason.message || e.reason, e.reason && e.reason.stack));
 // The internal score puts the median DELE listening recording of A1 ... C2 at 0 ... 5
 // (pipeline/levels.py), so each CEFR level is one unit wide around its whole number,
 // halved into sub-levels as the Instituto Cervantes does (A1.1, A1.2). The same mapping
@@ -179,7 +191,13 @@ async function api(path, body) {
     try {
       const r = await fetch(path, { signal: ctl.signal, cache: "no-store", ...(body === undefined ? {} :
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
-      const data = await r.json();
+      let data;
+      try { data = await r.json(); } catch (e) {
+        // The server answered, but not with JSON: an error page from it or from the proxy.
+        report("api", `${path} answered ${r.status} without JSON`);
+        throw e;
+      }
+      if (r.status >= 500) report("api", `${path} answered ${r.status}: ${JSON.stringify(data).slice(0, 300)}`);
       if (attempt) net.hidden = --retrying === 0;
       return data;
     } catch (e) {

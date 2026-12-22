@@ -1,4 +1,4 @@
-# spanish-immersion-path
+# Immersion
 
 A path through Spanish immersion videos on YouTube, ordered from easiest to hardest,
 with an Anki deck of the words and fixed expressions those videos use.

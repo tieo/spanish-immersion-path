@@ -1,0 +1,13 @@
+identity:
+  name: Immersion
+  surfaces: [browser_title, installed_name, short_name, progress_title, progress_heading, mcp_name]
+  preserved: [start_url, scope, deck_names, note_types, database, session_ids, storage_keys]
+  on_open: preserve_current_unit_and_progress
+talk:
+  status: design_review
+  languages: [es, en-US]
+  input: microphone_audio
+  preferred_output: native_audio
+  interruption: cancel_pending_reply_and_stop_playback
+  uncertain_contrast: withhold_correction
+  recurrence: isolated_by_language
