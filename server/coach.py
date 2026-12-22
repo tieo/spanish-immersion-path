@@ -23,6 +23,10 @@ from .visuals import SOUNDS
 
 MODEL = "gpt-6.3-astra"
 LANGUAGES = {"en-US": "General American English", "es": "Spanish"}
+# First voice listed for each practice accent in the account voice settings.
+# Realtime negotiation takes these names, not the account preview ids
+# (Spruce's account id is "orbit", which negotiation rejects).
+VOICES = {"en-US": "spruce", "es": "tonada"}
 VOICE = """Have a natural conversation in the selected language. Speak directly.
 Answer the actual question in a sentence or two, then listen. Respect interruptions.
 A parallel illustrator follows the conversation and can animate any topic.
@@ -180,7 +184,7 @@ The app handles audio checks. Return no assessment or commentary. Do not use too
         if focus:
             prompt += "\nPractice words: " + json.dumps([x["phrase"] for x in focus], ensure_ascii=False)
         await self.send("thread/realtime/start", threadId=self.voice, version="v3",
-                        model=MODEL, outputModality="audio", prompt=prompt,
+                        model=MODEL, voice=VOICES[language], outputModality="audio", prompt=prompt,
                         initialItems=[{"role": "developer", "text": prompt}],
                         includeStartupContext=False, clientManagedHandoffs=True,
                         # Older tabs release PCM only once a spoken reply starts.

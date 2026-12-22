@@ -94,4 +94,7 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(params["clientManagedHandoffs"])
             self.assertEqual(params["delegationAckFiller"], not modern)
             self.assertIn(canvas.coach.ASSESS, params["prompt"])
+            self.assertEqual(params["voice"], "spruce")
+        await client.connect("es", [], "offer")
+        self.assertEqual(client.send.await_args.kwargs["voice"], "tonada")
         self.assertNotIn("dynamicTools", client.thread.await_args.kwargs)

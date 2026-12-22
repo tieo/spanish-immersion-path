@@ -43,8 +43,10 @@ order by id;
 
 Use natural learner speech for pronunciation checks. The learner ruled
 out eSpeak as a stand-in for their voice (“Obviously don't use one of those”).
-Keep recordings out of the repository. The voice on the call comes from
-the subscriber's voice setting.
+Keep recordings out of the repository. The voice on the call is selected
+per practice language at negotiation (`VOICES` in coach.py, the first voice
+listed for that accent in the account voice settings), not from the
+subscriber's own voice setting.
 
 The pronunciation_checks table records audio duration and outcome per turn.
 A completed check records the model acknowledged by the analysis thread.
