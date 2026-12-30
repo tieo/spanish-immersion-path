@@ -11,3 +11,16 @@ talk:
   interruption: cancel_pending_reply_and_stop_playback
   uncertain_contrast: withhold_correction
   recurrence: isolated_by_language
+daily_listening:
+  decision: Player first
+  entry: "/?daily=1"
+  goal_seconds: 120
+  progress: actual_playback
+  on_complete: record_once_per_day
+  on_next: restore_open_unit
+  reminders:
+    default_local_time: "18:00"
+    configurable: true
+    enabled_after_device_permission: true
+    skip_after_activity: true
+    on_expired_subscription: disabled

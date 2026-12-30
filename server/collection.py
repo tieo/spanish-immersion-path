@@ -287,6 +287,12 @@ class Anki:
                 root, int(since * 1000))
         return {"reviews": reviews, "seconds": round(ms / 1000), "synced": synced, **self.status()}
 
+    def last_review(self):
+        with self.lock:
+            return self.col.db.scalar(
+                "select coalesce(max(r.id), 0) from revlog r join cards c on c.id = r.cid "
+                "where c.did = ? and r.type < 4", self._deck()) / 1000
+
     def stats(self, days, sync=True):
         """Card counts, recall and per-day reviews over the last `days` days, by local date."""
         with self.lock:
@@ -331,6 +337,9 @@ class NoAnki:
 
     def status(self):
         return {"due": 0, "new": 0, "learned": 0}
+
+    def last_review(self):
+        return 0
 
     def stats(self, days, sync=True):
         return {"cards": {}, "days": {}}
