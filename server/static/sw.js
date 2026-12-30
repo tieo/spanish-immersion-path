@@ -15,11 +15,5 @@ self.addEventListener("push", event => {
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  event.waitUntil((async () => {
-    const url = new URL("/?daily=1", self.location.origin).href;
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const current = windows.find(client => client.url === url);
-    if (current) return current.focus();
-    return self.clients.openWindow(url);
-  })());
+  event.waitUntil(self.clients.openWindow(new URL("/", self.location.origin).href));
 });
