@@ -23,9 +23,13 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import collection, oauth, picker, tutor, vocab
-from .catalog import Catalog
-from .state import Store
+from . import reports
+
+reports.init()
+
+from . import collection, oauth, picker, tutor, vocab  # noqa: E402
+from .catalog import Catalog  # noqa: E402
+from .state import Store  # noqa: E402
 
 DATA = Path(os.environ.get("SIP_DATA", Path(__file__).resolve().parent.parent / "data"))
 STATE = Path(os.environ.get("SIP_STATE", Path(__file__).resolve().parent.parent / "build" / "server"))
@@ -275,6 +279,7 @@ app.router.routes.extend([
     Route("/api/start", start, methods=["POST"]),
     Route("/api/finish", finish, methods=["POST"]),
     Route("/api/abandon", abandon, methods=["POST"]),
+    Route("/api/report", reports.page_report, methods=["POST"]),
     Route("/media/{name}", media),
     Route(oauth.METADATA, oauth.metadata),
     Route(oauth.METADATA + "/mcp", oauth.metadata),

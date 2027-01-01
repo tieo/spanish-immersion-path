@@ -155,7 +155,7 @@ def record(store, source, medium, result, raw):
 
 def make(store, catalog):
     """The Starlette app serving the tools at /mcp; its lifespan runs the MCP sessions."""
-    mcp = MCPServer("spanish-immersion")
+    mcp = MCPServer("Immersion")
 
     @mcp.tool()
     def start_conversation() -> dict:
