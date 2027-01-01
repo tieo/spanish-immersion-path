@@ -75,3 +75,24 @@ talk:
     speech_or_stop: retain the illustration through speech, discard pending tool replies on interruption
     missing_or_invalid: continue the voice conversation and transcript
     other_inputs: native controls and scrolling, no microphone actions
+daily_listening:
+  decision: Player first
+  entry: "/?daily=1"
+  goal_seconds: 120
+  progress: actual_playback
+  on_complete: record_once_per_day
+  on_next: restore_open_unit
+  reminders:
+    on_tap: open_app_and_resume_current_unit
+    default_local_time: "18:00"
+    configurable: true
+    enabled_after_device_permission: true
+    skip_after_activity: true
+    on_expired_subscription: disabled
+    registration_rejection:
+      seen_on: Android Chrome
+      server_subscription: absent
+      verification:
+        - Preserve the selected reminder time.
+        - Show that reminders are off and allow retry.
+        - Route the browser's diagnostic to error intake.

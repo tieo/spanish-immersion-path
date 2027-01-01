@@ -27,6 +27,9 @@ create table if not exists assessments (at real not null, source text, medium te
   comprehension text, production text, minutes integer, errors text, raw text);
 create table if not exists spelling (note text not null, at real not null, typed text, correct integer not null);
 create table if not exists skipped (unit text primary key, at real not null);
+create table if not exists daily_listening (
+  day text primary key, unit text not null, finished real not null, seconds integer not null
+);
 """
 
 # A new learner starts at the easiest videos; ratings move them up from there.
@@ -123,6 +126,18 @@ class Store:
 
     def skipped(self):
         return {r["unit"] for r in self.db.execute("select unit from skipped")}
+
+    def finish_daily_listening(self, day, unit, seconds):
+        self.db.execute("insert or ignore into daily_listening values (?, ?, ?, ?)",
+                        (day, unit, time.time(), seconds))
+        self.db.commit()
+
+    def daily_listening_since(self, day):
+        return [dict(row) for row in self.db.execute(
+            "select day, unit, finished, seconds from daily_listening where day >= ? order by day", (day,))]
+
+    def daily_listening_seconds(self):
+        return self.db.execute("select coalesce(sum(seconds), 0) from daily_listening").fetchone()[0]
 
     def done(self):
         return {r["unit"] for r in self.db.execute("select unit from history where finished is not null")}

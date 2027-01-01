@@ -49,6 +49,9 @@ LONG = 900
 CHOICES = 3
 NEW_WORDS = 20
 TYPE_WORDS = 10
+DAILY_SECONDS = 120
+DAILY_PREFERRED_MAX = 360
+DAILY_LEVEL_MARGIN = 0.3
 
 
 def pick(mode, catalog, store, anki_status, recall=None):
@@ -70,6 +73,35 @@ def pick(mode, catalog, store, anki_status, recall=None):
         known = store.known(catalog, recall)
         options += [video_option(u, catalog, store, known) for u in videos(mode, level, catalog, store, known)]
     return {"level": level, "options": options[:CHOICES]}
+
+
+def daily_listening(catalog, store, recall=None, recent=()):
+    """Choose easy, audio-friendly material for two minutes of daily listening."""
+    excluded = store.done() | store.skipped()
+    current = store.open_unit()
+    if current and current["kind"] == "video":
+        excluded.add(current["unit"])
+    target = store.level - DAILY_LEVEL_MARGIN
+    pool = [unit for unit in catalog.units
+            if unit.kind == "video" and unit.audio and unit.duration
+            and unit.duration >= DAILY_SECONDS and unit.id not in excluded]
+    fresh = [unit for unit in pool if unit.id not in recent]
+    if not pool:
+        return []
+    pool = fresh or pool
+    easy = [unit for unit in pool if unit.level <= target]
+    candidates = easy or pool
+    short = [unit for unit in candidates if unit.duration <= DAILY_PREFERRED_MAX]
+    candidates = short or candidates
+    nearest = sorted(candidates, key=lambda unit: abs(unit.level - target))[:60]
+    known = store.known(catalog, recall)
+
+    def rank(unit):
+        distance = abs(unit.level - target)
+        coverage = min(catalog.coverage(unit, known), COVERAGE_TARGET)
+        return COVERAGE * coverage - DISTANCE * distance + TOPICS.get(unit.topic, 0)
+
+    return [unit.public() for unit in sorted(nearest, key=rank, reverse=True)[:CHOICES]]
 
 
 def videos(mode, level, catalog, store, known):

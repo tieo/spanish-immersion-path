@@ -13,8 +13,11 @@ Environment:
 Run: python -m server.app
 """
 
+import json
 import os
 import time
+from datetime import datetime, time as wall_time, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import uvicorn
@@ -27,7 +30,7 @@ from . import reports
 
 reports.init()
 
-from . import collection, oauth, picker, tutor, vocab  # noqa: E402
+from . import collection, oauth, picker, reminders, tutor, vocab  # noqa: E402
 from .catalog import Catalog  # noqa: E402
 from .state import Store  # noqa: E402
 
@@ -54,7 +57,8 @@ def ok(data):
 
 
 def state(request):
-    days, streak = activity(anki.stats(1, sync=False), store.finished())
+    daily = store.daily_listening_since(date(STAT_DAYS - 1))
+    days, streak = activity(anki.stats(1, sync=False), store.finished(), daily)
     today = days.get(date(0), {"video": 0, "talk": 0, "anki": 0, "type": 0, "vocab": 0})
     open_unit = store.open_unit()
     if open_unit and open_unit["kind"] == "video" and open_unit["unit"] in catalog.by_id:
@@ -63,7 +67,7 @@ def state(request):
         "level": store.level,
         "floor": catalog.floor,
         "open": open_unit,
-        "seconds": store.seconds_done(),
+        "seconds": store.seconds_done() + store.daily_listening_seconds(),
         "units_done": len(store.done()),
         "units": len(catalog.units),
         "words_introduced": len(store.introduced()),
@@ -91,6 +95,64 @@ def next_unit(request):
             o["words"] = [{"note": k, **w} for k, w in words.items() if w["audio"]]
     res["options"] = [o for o in res["options"] if o["kind"] != "type" or o["words"]]
     return ok(res)
+
+
+def daily(request):
+    day = date(0)
+    recorded = store.daily_listening_since(day)
+    return ok({"day": day, "seconds": picker.DAILY_SECONDS,
+               "done": any(row["day"] == day for row in recorded),
+               "clips": picker.daily_listening(catalog, store, anki.recall(),
+                                               {row["unit"] for row in store.daily_listening_since(date(7))})})
+
+
+async def small_json(request):
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise ValueError("JSON request required")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 4096:
+            raise ValueError("Request is too large")
+        raw.extend(chunk)
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("Expected an object")
+    return value
+
+
+async def daily_finish(request):
+    try:
+        body = await small_json(request)
+        day, video = body.get("day"), body.get("video")
+        unit = catalog.by_id.get(video) if isinstance(video, str) else None
+        if day not in (date(0), date(1)) or not unit or not unit.audio or (unit.duration or 0) < picker.DAILY_SECONDS:
+            raise ValueError("Invalid daily listening session")
+        store.finish_daily_listening(day, video, picker.DAILY_SECONDS)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    return ok({"done": True})
+
+
+async def reminder_settings(request):
+    device = request.query_params.get("device", "")
+    if not reminders.DEVICE.fullmatch(device):
+        return JSONResponse({"error": "Invalid reminder device"}, status_code=400)
+    if request.method == "POST":
+        try:
+            reminders.save(store, device, await small_json(request))
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
+    item = reminders.configuration(store, device)
+    return ok({"enabled": bool(item), "time": item.get("time", reminders.DEFAULT_TIME),
+               "key": reminders.public_key(STATE)})
+
+
+def practiced(day, timezone):
+    midnight = datetime.combine(datetime.fromisoformat(day).date(), wall_time.min, ZoneInfo(timezone))
+    since = midnight.timestamp()
+    return (any(row["finished"] >= since for row in store.daily_listening_since(date(2)))
+            or any(row["finished"] >= since and row["seconds"] for row in store.finished())
+            or anki.last_review() >= since)
 
 
 async def start(request):
@@ -172,10 +234,10 @@ TYPE_MAX_SECONDS = 900
 
 
 def date(k):
-    return time.strftime("%Y-%m-%d", time.localtime(time.time() - k * 86400))
+    return (datetime.now().date() - timedelta(days=k)).isoformat()
 
 
-def activity(anki_stats, finished):
+def activity(anki_stats, finished, daily):
     """Seconds per local date by kind (video, talk, anki) and Anki reviews, and the
     number of days in a row with any Spanish, counted back from today, or from
     yesterday while today is still empty."""
@@ -185,6 +247,10 @@ def activity(anki_stats, finished):
         d = days.setdefault(day, {"video": 0, "talk": 0, "anki": 0, "type": 0, "vocab": 0, "reviews": 0})
         if r["kind"] in ("video", "talk", "type", "vocab"):
             d[r["kind"]] += r["seconds"] or 0
+    for r in daily:
+        day = r["day"]
+        d = days.setdefault(day, {"video": 0, "talk": 0, "anki": 0, "type": 0, "vocab": 0, "reviews": 0})
+        d["video"] += r["seconds"]
     for day, a in anki_stats["days"].items():
         d = days.setdefault(day, {"video": 0, "talk": 0, "anki": 0, "type": 0, "vocab": 0, "reviews": 0})
         d["anki"] += a["seconds"]
@@ -205,7 +271,8 @@ def stats(request):
     where the learner stands on the path, recent units and recurring talk errors."""
     anki_stats = anki.stats(STAT_DAYS)
     finished = store.finished()
-    days, streak = activity(anki_stats, finished)
+    daily = store.daily_listening_since(date(STAT_DAYS - 1))
+    days, streak = activity(anki_stats, finished, daily)
     done = store.done()
     level = store.level
     hours = lambda units: sum(u.duration or 0 for u in units) / 3600
@@ -227,6 +294,7 @@ def stats(request):
                  for k in range(STAT_DAYS - 1, -1, -1)],
         "totals": {
             "seconds": sum((r["seconds"] or 0) for r in finished if r["kind"] in ("video", "talk", "type", "vocab"))
+                       + store.daily_listening_seconds()
                        + sum(a["seconds"] for a in anki_stats["days"].values()),
             "videos": sum(r["kind"] == "video" for r in finished),
             "talks": sum(r["kind"] == "talk" for r in finished),
@@ -272,6 +340,9 @@ app.router.routes.extend([
     Route("/manifest.webmanifest", manifest),
     Route("/sw.js", service_worker),
     Route("/api/state", state),
+    Route("/api/daily", daily),
+    Route("/api/daily/finish", daily_finish, methods=["POST"]),
+    Route("/api/reminder", reminder_settings, methods=["GET", "POST"]),
     Route("/api/next", next_unit),
     Route("/api/stats", stats),
     Route("/api/talk/prompt", talk_prompt),
@@ -286,6 +357,7 @@ app.router.routes.extend([
     Mount("/static", StaticFiles(directory=STATIC)),
 ])
 app.add_middleware(oauth.GuardMcp)
+reminders.start(app, store, STATE, practiced)
 
 
 class FreshCatalog:
