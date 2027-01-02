@@ -14,11 +14,14 @@ talk:
 daily_listening:
   decision: Player first
   entry: "/?daily=1"
+  button_in_next: false
   goal_seconds: 120
   progress: actual_playback
+  player: show_media_when_playback_starts
   on_complete: record_once_per_day
   on_next: restore_open_unit
   reminders:
+    settings_entry: Stats settings cog
     on_tap: open_app_and_resume_current_unit
     default_local_time: "18:00"
     configurable: true
@@ -28,6 +31,8 @@ daily_listening:
     registration_rejection:
       seen_on: Android Chrome
       server_subscription: absent
+      status: off
+      recovery: retry_at_selected_time
       verification:
         - Preserve the selected reminder time.
         - Show that reminders are off and allow retry.
