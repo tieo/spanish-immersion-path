@@ -1,4 +1,3 @@
-const dailyBell = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2.2 2.2 0 0 0 4 0"/></svg>';
 let disposeDaily = () => {};
 let youtubeApi;
 
@@ -25,12 +24,6 @@ function dailyClock(seconds) {
   return Math.floor(count / 60) + ":" + String(count % 60).padStart(2, "0");
 }
 
-function openDaily() {
-  history.replaceState(null, "", "/?daily=1");
-  tab = "daily";
-  load();
-}
-
 async function dailyView() {
   let alive = true, player, ticker, playerTimeout;
   disposeDaily = () => {
@@ -45,9 +38,8 @@ async function dailyView() {
 
   function render() {
     const clip = data.clips[index];
-    app.innerHTML = `<header class="daily-head"><h1>Daily listening</h1>
-      <button id="daily-reminders" aria-label="Reminders">${dailyBell}</button></header>
-      ${clip ? `<article class="card"><div id="daily-player"><div id="daily-art" aria-hidden="true">▂▃▆▄▇▅█▇▄▆▃▅▂</div></div>
+    app.innerHTML = `<header class="daily-head"><h1>Daily listening</h1></header>
+      ${clip ? `<article class="card"><div id="daily-player"><div id="daily-player-slot"></div></div>
         <div class="daily-body"><h2>${esc(clip.title)}</h2><p class="meta">${esc(clip.channel)} · ${dailyClock(clip.duration)}</p>
           <div id="daily-goal" role="status">${done ? "✓ Done for today" : ""}</div>
           <progress id="daily-progress" max="${data.seconds}" value="${done ? data.seconds : 0}" aria-label="Daily listening progress"></progress>
@@ -55,7 +47,6 @@ async function dailyView() {
           <div class="actions"><button class="primary" id="daily-play">Start listening</button></div>
           <p id="daily-error" role="status" hidden></p>
         </div></article>` : '<div class="empty">No listening clip available</div>'}`;
-    document.getElementById("daily-reminders").onclick = reminderDialog;
     if (clip) document.getElementById("daily-play").onclick = play;
   }
 
@@ -114,9 +105,9 @@ async function dailyView() {
     try {
       await youtube();
       if (!alive) return;
-      const art = document.getElementById("daily-art");
+      const slot = document.getElementById("daily-player-slot");
       playerTimeout = setTimeout(() => badClip("Player did not respond"), 12000);
-      player = new YT.Player(art, {
+      player = new YT.Player(slot, {
         videoId: data.clips[index].id,
         playerVars: { autoplay: 1, playsinline: 1, origin: location.origin, rel: 0 },
         events: {
@@ -167,9 +158,12 @@ async function reminderDialog() {
   dialog.className = "daily-dialog";
   dialog.innerHTML = `<form method="dialog"><header class="daily-head"><h2>Reminders</h2>
     <button aria-label="Close">×</button></header></form>
-    <label for="reminder-time">Daily reminder</label>
-    <input id="reminder-time" type="time" value="18:00" required disabled>
+    <div class="reminder-time-row">
+      <label for="reminder-time">Time</label>
+      <input id="reminder-time" type="time" value="18:00" required disabled>
+    </div>
     <p id="reminder-status" role="status">Loading…</p>
+    <p id="reminder-error" role="alert" hidden></p>
     <div class="actions"><button id="reminder-save" class="primary" disabled>Enable</button>
     <button id="reminder-off" hidden>Turn off</button></div>`;
   document.body.append(dialog);
@@ -177,6 +171,15 @@ async function reminderDialog() {
   dialog.showModal();
   const field = dialog.querySelector("input"), save = dialog.querySelector("#reminder-save");
   const off = dialog.querySelector("#reminder-off"), status = dialog.querySelector("#reminder-status");
+  const feedback = dialog.querySelector("#reminder-error");
+  let enabled = false;
+
+  function fail(error, message) {
+    report("reminders", error.message);
+    status.textContent = enabled ? "On" : "Off";
+    feedback.textContent = message;
+    feedback.hidden = false;
+  }
   if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
     status.textContent = "Phone notifications are unavailable in this browser.";
     return;
@@ -187,6 +190,8 @@ async function reminderDialog() {
   const settings = await api(path);
   if (!dialog.open) return;
   function show(settings) {
+    enabled = settings.enabled;
+    feedback.hidden = true;
     field.value = settings.time;
     field.disabled = false;
     save.disabled = false;
@@ -195,7 +200,10 @@ async function reminderDialog() {
     status.textContent = Notification.permission === "denied" ? "Notifications are blocked on this device." :
       settings.enabled ? "On" : "Off";
   }
-  if (settings.error) { status.textContent = settings.error; return; }
+  if (settings.error) {
+    fail(new Error(settings.error), "Couldn’t load reminder settings.");
+    return;
+  }
   show(settings);
   const worker = await Promise.race([navigator.serviceWorker.ready,
     new Promise(resolve => setTimeout(() => resolve(null), 8000))]);
@@ -204,8 +212,12 @@ async function reminderDialog() {
     if (!field.reportValidity()) return;
     save.disabled = off.disabled = true;
     status.textContent = "Saving…";
+    feedback.hidden = true;
     try {
-      if (await Notification.requestPermission() !== "granted") throw new Error("Notifications are blocked on this device.");
+      if (await Notification.requestPermission() !== "granted") {
+        fail(new Error("Notification permission denied"), "Allow notifications in your browser settings.");
+        return;
+      }
       const base = settings.key.replace(/-/g, "+").replace(/_/g, "/");
       const key = Uint8Array.from(atob(base), character => character.charCodeAt(0));
       const subscription = await worker.pushManager.getSubscription() ||
@@ -215,16 +227,20 @@ async function reminderDialog() {
       if (result.error) throw new Error(result.error);
       show(result);
     } catch (error) {
-      report("reminders", error.message);
-      status.textContent = error.message;
-      save.disabled = false;
-    } finally { off.disabled = false; }
+      fail(error, "Couldn’t set up notifications.");
+      save.textContent = "Retry";
+    } finally {
+      save.disabled = off.disabled = false;
+    }
   };
   off.onclick = async () => {
     save.disabled = off.disabled = true;
     const result = await api(path, { enabled: false });
     off.disabled = save.disabled = false;
-    if (result.error) { status.textContent = result.error; return; }
+    if (result.error) {
+      fail(new Error(result.error), "Couldn’t turn off the reminder.");
+      return;
+    }
     show(result);
     try { await (await worker.pushManager.getSubscription())?.unsubscribe(); }
     catch (error) { report("reminders", error.message); }
